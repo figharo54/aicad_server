@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8" />
+    <title>AICAD Demo</title>
+    <script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
+    <style>
+        body { font-family: system-ui, sans-serif; margin: 0; padding: 20px; background: #f5f5f5; }
+        .container { max-width: 900px; margin: 0 auto; }
+        .toolbar { display: flex; gap: 12px; align-items: center; margin-bottom: 16px; flex-wrap: wrap; }
+        .toolbar select, .toolbar button { padding: 6px 12px; font-size: 14px; }
+        .card { background: #fff; border-radius: 8px; padding: 16px; box-shadow: 0 1px 3px rgba(0,0,0,.1); margin-bottom: 16px; }
+        .node { display: flex; gap: 12px; align-items: center; padding: 8px 0; border-bottom: 1px solid #eee; }
+        .node:last-child { border-bottom: none; }
+        .node-id { font-weight: 600; min-width: 100px; }
+        .node-kind { color: #666; min-width: 80px; }
+        .node-coords { color: #999; font-family: monospace; }
+        .actions { display: flex; gap: 8px; }
+        button { cursor: pointer; border: 1px solid #ccc; background: #fff; border-radius: 4px; padding: 6px 12px; }
+        button:hover:not(:disabled) { background: #f0f0f0; }
+        button:disabled { opacity: .5; cursor: not-allowed; }
+        button.primary { background: #2563eb; color: #fff; border-color: #2563eb; }
+        button.primary:hover:not(:disabled) { background: #1d4ed8; }
+        button.danger { background: #dc2626; color: #fff; border-color: #dc2626; }
+        .status { font-size: 13px; color: #666; }
+        .toast { position: fixed; top: 20px; right: 20px; background: #111; color: #fff; padding: 12px 16px; border-radius: 6px; max-width: 320px; z-index: 1000; box-shadow: 0 4px 12px rgba(0,0,0,.2); }
+        .toast.error { background: #dc2626; }
+        .toast.success { background: #16a34a; }
+        .error-box { background: #fee2e2; color: #991b1b; padding: 12px; border-radius: 6px; margin-bottom: 16px; }
+        .locked-by { color: #dc2626; font-weight: 600; }
+    </style>
+</head>
+<body>
+<div id="app" class="container">
+    <!-- Тулбар -->
+    <div class="toolbar">
+        <label>
+            Пользователь:
+            <select v-model="user">
+                <option value="alice">Алиса</option>
+                <option value="bob">Боб</option>
+            </select>
+        </label>
+        <button class="primary" @click="loadDocument" :disabled="loading">
+            {{ loading ? 'Загрузка...' : 'Загрузить документ' }}
+        </button>
+        <button v-if="doc" @click="exportDocument" :disabled="!doc">
+            Экспорт JSON
+        </button>
+        <button v-if="doc" @click="acquireLock" :disabled="lockOwner === user">
+            Взять блокировку
+        </button>
+        <button v-if="doc && lockOwner === user" class="danger" @click="releaseLock">
+            Снять блокировку
+        </button>
+        <span class="status" v-if="doc">
+                Ревизия {{ revision }} · Блокировка:
+                <span :class="{ 'locked-by': lockOwner }">{{ lockOwner || 'нет' }}</span>
+            </span>
+    </div>
+
+    <!-- Ошибка -->
+    <div v-if="error" class="error-box">{{ error }}</div>
+
+    <!-- Документ -->
+    <div v-if="doc" class="card">
+        <h3 style="margin-top:0">{{ doc.title }}</h3>
+        <p style="margin:0 0 12px 0; color:#666; font-size:13px">
+            ID: {{ doc.document_id }} · Соединений: {{ doc.connections.length }}
+        </p>
+        <div v-for="node in doc.nodes" :key="node.id" class="node">
+            <span class="node-id">{{ node.id }}</span>
+            <span class="node-kind">{{ node.kind }}</span>
+            <span class="node-coords">x={{ node.x.toFixed(1) }}, y={{ node.y.toFixed(1) }}</span>
+            <div class="actions" v-if="lockOwner === user">
+                <button @click="moveNode(node, -10)">←</button>
+                <button @click="moveNode(node, 10)">→</button>
+                <button class="primary" @click="saveDocument">Сохранить</button>
+            </div>
+        </div>
+    </div>
+
+    <div v-else class="card" style="text-align:center; color:#666">
+        Нажмите «Загрузить документ», чтобы увидеть схему.
+    </div>
+
+    <!-- Тосты -->
+    <div v-if="toast" class="toast" :class="toast.kind">{{ toast.text }}</div>
+</div>
+
+<script>
+    const API = 'http://127.0.0.1:8080';
+    const WS_URL = 'ws://127.0.0.1:8080/ws/events';
+
+    const { createApp, ref, onMounted, watch } = Vue;
+
+    createApp({
+        setup() {
+            const user = ref('alice');
+            const doc = ref(null);
+            const revision = ref(0);
+            const lockOwner = ref(null);
+            const loading = ref(false);
+            const error = ref('');
+            const toast = ref(null);
+
+            let ws = null;
+            let toastTimer = null;
+
+            function showToast(text, kind = 'info') {
+                toast.value = { text, kind };
+                clearTimeout(toastTimer);
+                toastTimer = setTimeout(() => { toast.value = null; }, 4000);
+            }
+
+            function headers() {
+                return { 'x-user': user.value };
+            }
+
+            async function loadDocument() {
+                loading.value = true;
+                error.value = '';
+                try {
+                    const res = await fetch(`${API}/api/documents/pump-station-01`, { headers: headers() });
+                    if (res.status === 404) {
+                        // Документа нет — создаём через POST.
+                        await createDocument();
+                        return;
+                    }
+                    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                    const body = await res.json();
+                    doc.value = body.document;
+                    revision.value = body.revision;
+                } catch (e) {
+                    error.value = `Ошибка загрузки: ${e.message}`;
+                } finally {
+                    loading.value = false;
+                }
+            }
+
+            async function createDocument() {
+                const payload = {
+                    format_version: 1,
+                    document_id: 'pump-station-01',
+                    title: 'Насосная станция',
+                    nodes: [
+                        { id: 'pump-1', kind: 'pump', x: 120, y: 80 },
+                        { id: 'tank-1', kind: 'tank', x: 320, y: 80 },
+                    ],
+                    connections: [
+                        { id: 'pipe-1', from: 'pump-1', to: 'tank-1' },
+                    ],
+                };
+                const res = await fetch(`${API}/api/documents`, {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json', ...headers() },
+                    body: JSON.stringify(payload),
+                });
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                const body = await res.json();
+                doc.value = payload;
+                revision.value = body.revision;
+            }
+
+            async function exportDocument() {
+                if (!doc.value) return;
+                error.value = '';
+                try {
+                    const res = await fetch(`${API}/api/documents/${doc.value.document_id}/export`, {
+                        headers: headers(),
+                    });
+                    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                    const rev = res.headers.get('x-revision');
+                    const blob = await res.blob();
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = `${doc.value.document_id}.json`;
+                    document.body.appendChild(a);
+                    a.click();
+                    a.remove();
+                    URL.revokeObjectURL(url);
+                    //showToast('JSON экспортирован', 'success');
+                    showToast(`JSON экспортирован (ревизия ${rev})`, 'success');
+                } catch (e) {
+                    error.value = `Ошибка экспорта: ${e.message}`;
+                }
+            }
+
+            async function acquireLock() {
+                error.value = '';
+                try {
+                    const res = await fetch(`${API}/api/documents/pump-station-01/lock`, {
+                        method: 'POST',
+                        headers: headers(),
+                    });
+                    if (res.status === 409) {
+                        const body = await res.json();
+                        showToast(`Документ заблокирован: ${body.detail}`, 'error');
+                        return;
+                    }
+                    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                    lockOwner.value = user.value;
+                    showToast(`Блокировка взята: ${user.value}`, 'success');
+                } catch (e) {
+                    error.value = `Ошибка блокировки: ${e.message}`;
+                }
+            }
+
+            async function releaseLock() {
+                error.value = '';
+                try {
+                    const res = await fetch(`${API}/api/documents/pump-station-01/lock`, {
+                        method: 'DELETE',
+                        headers: headers(),
+                    });
+                    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                    lockOwner.value = null;
+                    showToast(`Блокировка снята: ${user.value}`, 'success');
+                } catch (e) {
+                    error.value = `Ошибка снятия блокировки: ${e.message}`;
+                }
+            }
+
+            function moveNode(node, delta) {
+                node.x = node.x + delta;
+            }
+
+            async function saveDocument() {
+                error.value = '';
+                try {
+                    const res = await fetch(`${API}/api/documents`, {
+                        method: 'POST',
+                        headers: { 'content-type': 'application/json', ...headers() },
+                        body: JSON.stringify(doc.value),
+                    });
+                    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                    const body = await res.json();
+                    revision.value = body.revision;
+                    showToast(`Сохранено (ревизия ${body.revision})`, 'success');
+                } catch (e) {
+                    error.value = `Ошибка сохранения: ${e.message}`;
+                }
+            }
+
+            function connectWs() {
+                ws = new WebSocket(WS_URL);
+                ws.onopen = () => console.log('WS connected');
+                ws.onmessage = (event) => {
+                    try {
+                        const data = JSON.parse(event.data);
+                        if (data.type === 'locked') {
+                            lockOwner.value = data.owner;
+                            showToast(`Документ заблокирован: ${data.owner}`, 'info');
+                        } else if (data.type === 'unlocked') {
+                            lockOwner.value = null;
+                            showToast(`Документ разблокирован: ${data.owner}`, 'info');
+                        } else if (data.type === 'saved') {
+                            revision.value = data.revision;
+                            showToast(`Сохранено (ревизия ${data.revision}) — ${data.owner}`, 'success');
+                        }
+                    } catch (e) {
+                        console.warn('WS parse error', e);
+                    }
+                };
+                ws.onclose = () => {
+                    console.warn('WS closed, reconnecting...');
+                    setTimeout(connectWs, 1000);
+                };
+            }
+
+            onMounted(() => {
+                connectWs();
+            });
+
+            return {
+                user, doc, revision, lockOwner, loading, error, toast,
+                loadDocument, acquireLock, releaseLock, moveNode, saveDocument, exportDocument,
+            };
+        },
+    }).mount('#app');
+</script>
+</body>
+</html>
