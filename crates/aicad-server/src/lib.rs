@@ -1,0 +1,236 @@
+use actix_web::{web, App, HttpResponse, HttpServer, Responder};
+use aicad_kernel::lock::LockOwner;
+use aicad_kernel::{DocumentStore, Kernel, KernelError};
+use aicad_protocol::{
+    Diagnostic, Document, DocumentEvent, LoadResponse, StoreResponse, ValidationErrorBody,
+};
+use actix_ws::Message;
+use futures_util::StreamExt;
+use std::sync::Arc;
+use tokio::sync::broadcast;
+use actix_cors::Cors;
+
+pub struct AppState {
+    pub kernel: Kernel,
+    pub events: broadcast::Sender<DocumentEvent>,
+}
+
+pub fn configure(cfg: &mut web::ServiceConfig) {
+    cfg.service(
+        web::scope("/api")
+            .route("/documents", web::post().to(post_document))
+            .route("/documents/{id}", web::get().to(get_document))
+            .route("/documents/{id}/export", web::get().to(export_document))
+            .route("/documents/{id}/lock", web::post().to(acquire_lock))
+            .route("/documents/{id}/lock", web::delete().to(release_lock)),
+    )
+        .route("/ws/events", web::get().to(ws_events));
+}
+
+/// Владелец из заголовка `x-user` (для демо). Позже — из JWT.
+fn extract_owner(req: &actix_web::HttpRequest) -> LockOwner {
+    let name = req
+        .headers()
+        .get("x-user")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("alice");
+    LockOwner(name.to_string())
+}
+
+async fn post_document(
+    state: web::Data<AppState>,
+    payload: web::Json<Document>,
+    req: actix_web::HttpRequest,
+) -> actix_web::Result<impl Responder> {
+    let owner = extract_owner(&req);
+    match state.kernel.store_document(&payload, owner.clone()).await {
+        Ok(rev) => {
+            let _ = state.events.send(DocumentEvent::Saved {
+                document_id: payload.document_id.clone(),
+                revision: rev,
+                owner: owner.0.clone(),
+            });
+            Ok(HttpResponse::Created().json(StoreResponse {
+                document_id: payload.document_id.clone(),
+                revision: rev,
+                status: "stored",
+            }))
+        }
+        Err(KernelError::Validation(v)) => {
+            let body = ValidationErrorBody {
+                error: "document_validation_failed",
+                diagnostics: v
+                    .diagnostics
+                    .missing_nodes
+                    .into_iter()
+                    .map(|m| Diagnostic {
+                        kind: "missing_node",
+                        connection_id: m.connection_id,
+                        node_id: m.node_id,
+                    })
+                    .collect(),
+            };
+            Ok(HttpResponse::UnprocessableEntity().json(body))
+        }
+        Err(KernelError::Lock(e)) => Ok(HttpResponse::Conflict().json(serde_json::json!({
+            "error": "lock_conflict",
+            "detail": e.to_string(),
+        }))),
+        Err(KernelError::Storage(e)) => {
+            Err(actix_web::error::ErrorInternalServerError(e.to_string()))
+        }
+    }
+}
+
+async fn get_document(
+    state: web::Data<AppState>,
+    path: web::Path<String>,
+) -> actix_web::Result<impl Responder> {
+    let id = path.into_inner();
+    match state.kernel.load_document(&id).await {
+        Ok(Some((rev, doc))) => Ok(HttpResponse::Ok().json(LoadResponse {
+            revision: rev,
+            document: doc,
+        })),
+        Ok(None) => Ok(HttpResponse::NotFound().finish()),
+        Err(KernelError::Storage(e)) => {
+            Err(actix_web::error::ErrorInternalServerError(e.to_string()))
+        }
+        Err(_) => Err(actix_web::error::ErrorInternalServerError("unexpected error")),
+    }
+}
+
+async fn export_document(
+    state: web::Data<AppState>,
+    path: web::Path<String>,
+) -> actix_web::Result<impl Responder> {
+    let id = path.into_inner();
+    match state.kernel.load_document(&id).await {
+        Ok(Some((revision, doc))) => {
+            Ok(HttpResponse::Ok()
+                .content_type("application/json")
+                .insert_header(("Content-Disposition", format!("attachment; filename=\"{id}.json\"")))
+                .insert_header(("X-Revision", revision.to_string()))
+                .json(doc))
+        }
+        Ok(None) => Ok(HttpResponse::NotFound().finish()),
+        Err(e) => Err(actix_web::error::ErrorInternalServerError(e.to_string())),
+    }
+}
+
+async fn acquire_lock(
+    state: web::Data<AppState>,
+    path: web::Path<String>,
+    req: actix_web::HttpRequest,
+) -> actix_web::Result<impl Responder> {
+    let id = path.into_inner();
+    let owner = extract_owner(&req);
+    match state.kernel.acquire_lock(&id, owner.clone()).await {
+        Ok(()) => {
+            let _ = state.events.send(DocumentEvent::Locked {
+                document_id: id,
+                owner: owner.0,
+            });
+            Ok(HttpResponse::Ok().finish())
+        }
+        Err(KernelError::Lock(e)) => Ok(HttpResponse::Conflict().json(serde_json::json!({
+            "error": "lock_conflict",
+            "detail": e.to_string(),
+        }))),
+        Err(e) => Err(actix_web::error::ErrorInternalServerError(e.to_string())),
+    }
+}
+
+async fn release_lock(
+    state: web::Data<AppState>,
+    path: web::Path<String>,
+    req: actix_web::HttpRequest,
+) -> actix_web::Result<impl Responder> {
+    let id = path.into_inner();
+    let owner = extract_owner(&req);
+    match state.kernel.release_lock(&id, owner.clone()).await {
+        Ok(()) => {
+            let _ = state.events.send(DocumentEvent::Unlocked {
+                document_id: id,
+                owner: owner.0,
+            });
+            Ok(HttpResponse::Ok().finish())
+        }
+        Err(KernelError::Lock(e)) => Ok(HttpResponse::Conflict().json(serde_json::json!({
+            "error": "lock_conflict",
+            "detail": e.to_string(),
+        }))),
+        Err(e) => Err(actix_web::error::ErrorInternalServerError(e.to_string())),
+    }
+}
+
+/// WebSocket-канал событий: каждый клиент получает события из broadcast.
+async fn ws_events(
+    req: actix_web::HttpRequest,
+    body: web::Payload,
+    state: web::Data<AppState>,
+) -> actix_web::Result<actix_web::HttpResponse> {
+    let (res, mut session, mut stream) = actix_ws::handle(&req, body)?;
+    let mut rx = state.events.subscribe();
+
+    actix_web::rt::spawn(async move {
+        loop {
+            match rx.recv().await {
+                Ok(event) => {
+                    let Ok(json) = serde_json::to_string(&event) else {
+                        continue;
+                    };
+                    if session.text(json).await.is_err() {
+                        break;
+                    }
+                }
+                Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(broadcast::error::RecvError::Closed) => break,
+            }
+        }
+    });
+
+    actix_web::rt::spawn(async move {
+        while let Some(Ok(msg)) = stream.next().await {
+            if matches!(msg, Message::Close(_)) {
+                break;
+            }
+        }
+    });
+
+    Ok(res)
+}
+
+pub async fn run_server(
+    store: Arc<dyn DocumentStore>,
+    locks: Arc<dyn aicad_kernel::lock::LockManager>,
+    bind: &str,
+) -> std::io::Result<()> {
+    let kernel = Kernel::new(store, locks, std::time::Duration::from_secs(300));
+    let (events_tx, _) = broadcast::channel::<DocumentEvent>(64);
+    let state = web::Data::new(AppState {
+        kernel,
+        events: events_tx,
+    });
+
+    HttpServer::new(move || {
+        App::new()
+            .wrap(
+                Cors::permissive()
+                // Для демо разрешаем всё. В продакшене — ограничить origin.
+            )
+            .app_data(state.clone())
+            .configure(configure)
+    })
+        .bind(bind)?
+        .run()
+        .await
+    //    .run()
+    //    .await
+    //HttpServer::new(move || App::new().app_data(state.clone()).configure(configure))
+    //    .bind(bind)?
+    //    .run()
+    //    .await
+    // ...
+
+}

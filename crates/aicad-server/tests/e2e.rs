@@ -1,0 +1,184 @@
+use actix_web::{test, web, App};
+use aicad_kernel::in_memory::InMemoryStore;
+use aicad_kernel::in_memory_lock::InMemoryLockManager;
+use aicad_kernel::Kernel;
+use aicad_server::{configure, AppState};
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::broadcast;
+
+async fn build_app() -> impl actix_web::dev::Service<
+    actix_http::Request,
+    Response = actix_web::dev::ServiceResponse,
+    Error = actix_web::Error,
+> {
+    let store = Arc::new(InMemoryStore::default());
+    let locks = Arc::new(InMemoryLockManager::new());
+    let kernel = Kernel::new(store, locks, Duration::from_secs(300));
+    let (events_tx, _) = broadcast::channel(64);
+
+    let state = web::Data::new(AppState {
+        kernel,
+        events: events_tx,
+    });
+
+    test::init_service(App::new().app_data(state).configure(configure)).await
+}
+
+const DOC: &str = r#"{
+    "format_version": 1,
+    "document_id": "pump-station-01",
+    "title": "Насосная станция",
+    "nodes": [
+        {"id": "pump-1", "kind": "pump", "x": 120, "y": 80},
+        {"id": "tank-1", "kind": "tank", "x": 320, "y": 80}
+    ],
+    "connections": [
+        {"id": "pipe-1", "from": "pump-1", "to": "tank-1"}
+    ]
+}"#;
+
+#[actix_web::test]
+async fn e2e_full_scenario() {
+    let app = build_app().await;
+
+    // 1. POST — загрузка документа (ревизия 1)
+    let req = test::TestRequest::post()
+        .uri("/api/documents")
+        .insert_header(("content-type", "application/json"))
+        .insert_header(("x-user", "alice"))
+        .set_payload(DOC)
+        .to_request();
+    let resp = test::call_service(&app, req).await;
+    assert_eq!(resp.status(), 201);
+    let body: serde_json::Value = test::read_body_json(resp).await;
+    assert_eq!(body["revision"], 1);
+
+    // 2. GET — читаем документ (ревизия 1)
+    let req = test::TestRequest::get()
+        .uri("/api/documents/pump-station-01")
+        .to_request();
+    let resp = test::call_service(&app, req).await;
+    assert_eq!(resp.status(), 200);
+    let body: serde_json::Value = test::read_body_json(resp).await;
+    assert_eq!(body["revision"], 1);
+    assert_eq!(body["document"]["title"], "Насосная станция");
+    assert_eq!(body["document"]["nodes"].as_array().unwrap().len(), 2);
+
+    // 3. lock — Алиса берёт блокировку
+    let req = test::TestRequest::post()
+        .uri("/api/documents/pump-station-01/lock")
+        .insert_header(("x-user", "alice"))
+        .to_request();
+    let resp = test::call_service(&app, req).await;
+    assert_eq!(resp.status(), 200);
+
+    // 4. lock — Боб пытается взять блокировку → 409
+    let req = test::TestRequest::post()
+        .uri("/api/documents/pump-station-01/lock")
+        .insert_header(("x-user", "bob"))
+        .to_request();
+    let resp = test::call_service(&app, req).await;
+    assert_eq!(resp.status(), 409);
+
+    // 5. POST — Боб пытается сохранить без блокировки → 409
+    let req = test::TestRequest::post()
+        .uri("/api/documents")
+        .insert_header(("content-type", "application/json"))
+        .insert_header(("x-user", "bob"))
+        .set_payload(DOC)
+        .to_request();
+    let resp = test::call_service(&app, req).await;
+    assert_eq!(resp.status(), 409);
+
+    // 6. POST — Алиса сохраняет изменённый документ (ревизия 2)
+    let modified = DOC.replace("\"x\": 120", "\"x\": 90");
+    let req = test::TestRequest::post()
+        .uri("/api/documents")
+        .insert_header(("content-type", "application/json"))
+        .insert_header(("x-user", "alice"))
+        .set_payload(modified)
+        .to_request();
+    let resp = test::call_service(&app, req).await;
+    assert_eq!(resp.status(), 201);
+    let body: serde_json::Value = test::read_body_json(resp).await;
+    assert_eq!(body["revision"], 2);
+
+    // 7. GET — проверяем, что координаты обновились
+    let req = test::TestRequest::get()
+        .uri("/api/documents/pump-station-01")
+        .to_request();
+    let resp = test::call_service(&app, req).await;
+    assert_eq!(resp.status(), 200);
+    let body: serde_json::Value = test::read_body_json(resp).await;
+    assert_eq!(body["revision"], 2);
+    assert_eq!(body["document"]["nodes"][0]["x"], 90.0);
+
+    // 8. export — проверяем экспорт с заголовком X-Revision
+    let req = test::TestRequest::get()
+        .uri("/api/documents/pump-station-01/export")
+        .to_request();
+    let resp = test::call_service(&app, req).await;
+    assert_eq!(resp.status(), 200);
+    assert_eq!(resp.headers().get("x-revision").unwrap(), "2");
+    let body: serde_json::Value = test::read_body_json(resp).await;
+    assert_eq!(body["nodes"][0]["x"], 90.0);
+
+    // 9. unlock — Алиса снимает блокировку
+    let req = test::TestRequest::delete()
+        .uri("/api/documents/pump-station-01/lock")
+        .insert_header(("x-user", "alice"))
+        .to_request();
+    let resp = test::call_service(&app, req).await;
+    assert_eq!(resp.status(), 200);
+
+    // 10. lock — Боб теперь может взять блокировку
+    let req = test::TestRequest::post()
+        .uri("/api/documents/pump-station-01/lock")
+        .insert_header(("x-user", "bob"))
+        .to_request();
+    let resp = test::call_service(&app, req).await;
+    assert_eq!(resp.status(), 200);
+}
+
+#[actix_web::test]
+async fn e2e_invalid_document_returns_422() {
+    let app = build_app().await;
+
+    // Документ с одним валидным узлом
+    let bad_doc = r#"{
+        "format_version": 1,
+        "document_id": "broken",
+        "title": "Broken",
+        "nodes": [
+            {"id": "a", "kind": "pump", "x": 0, "y": 0}
+        ],
+        "connections": [
+            {"id": "c1", "from": "a", "to": "zzz"}
+        ]
+    }"#;
+
+    let req = test::TestRequest::post()
+        .uri("/api/documents")
+        .insert_header(("content-type", "application/json"))
+        .insert_header(("x-user", "alice"))
+        .set_payload(bad_doc)
+        .to_request();
+    let resp = test::call_service(&app, req).await;
+    assert_eq!(resp.status(), 422);
+    let body: serde_json::Value = test::read_body_json(resp).await;
+    assert_eq!(body["error"], "document_validation_failed");
+    assert_eq!(body["diagnostics"][0]["kind"], "missing_node");
+    assert_eq!(body["diagnostics"][0]["node_id"], "zzz");
+}
+
+#[actix_web::test]
+async fn e2e_missing_document_returns_404() {
+    let app = build_app().await;
+
+    let req = test::TestRequest::get()
+        .uri("/api/documents/nonexistent")
+        .to_request();
+    let resp = test::call_service(&app, req).await;
+    assert_eq!(resp.status(), 404);
+}
