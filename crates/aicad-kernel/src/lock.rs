@@ -60,4 +60,37 @@ pub trait LockManager: Send + Sync {
     async fn release(&self, document_id: &str, owner: LockOwner) -> Result<(), LockError>;
 
     async fn owner(&self, document_id: &str) -> Result<Option<LockOwner>, LockError>;
+
+    // ============================================================
+    // ЗАДЕЛ НА БУДУЩЕЕ: блокировка на уровне элемента.
+    //
+    // Сейчас трейт покрывает блокировку документа целиком.
+    // Чтобы разрешить двум пользователям редактировать разные узлы
+    // одной схемы, нужно добавить методы ниже и реализовать их в
+    // InMemoryLockManager и PgLockManager.
+    //
+    // Kernel при этом не меняется: он просто вызывает
+    // lock_manager.acquire_element(...) вместо acquire(...).
+    //
+    // async fn acquire_element(
+    //     &self,
+    //     document_id: &str,
+    //     element_id: &str,
+    //     owner: LockOwner,
+    //     ttl: Duration,
+    // ) -> Result<(), LockError>;
+    //
+    // async fn release_element(
+    //     &self,
+    //     document_id: &str,
+    //     element_id: &str,
+    //     owner: LockOwner,
+    // ) -> Result<(), LockError>;
+    //
+    // async fn element_owner(
+    //     &self,
+    //     document_id: &str,
+    //     element_id: &str,
+    // ) -> Result<Option<LockOwner>, LockError>;
+    // ============================================================
 }
