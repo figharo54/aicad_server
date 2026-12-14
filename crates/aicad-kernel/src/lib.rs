@@ -3,9 +3,9 @@ pub mod in_memory_lock;
 pub mod lock;
 
 #[cfg(feature = "postgres")]
-pub mod pg_store;
-#[cfg(feature = "postgres")]
 pub mod pg_lock;
+#[cfg(feature = "postgres")]
+pub mod pg_store;
 
 use aicad_graph::check_connections;
 use aicad_protocol::Document;
@@ -84,7 +84,11 @@ impl Kernel {
         locks: Arc<dyn LockManager>,
         default_ttl: Duration,
     ) -> Self {
-        Self { store, locks, default_ttl }
+        Self {
+            store,
+            locks,
+            default_ttl,
+        }
     }
 
     pub async fn acquire_lock(
@@ -92,7 +96,9 @@ impl Kernel {
         document_id: &str,
         owner: LockOwner,
     ) -> Result<(), KernelError> {
-        self.locks.acquire(document_id, owner, self.default_ttl).await?;
+        self.locks
+            .acquire(document_id, owner, self.default_ttl)
+            .await?;
         Ok(())
     }
 
@@ -112,7 +118,9 @@ impl Kernel {
     ) -> Result<i64, KernelError> {
         let diags = check_connections(doc);
         if !diags.is_empty() {
-            return Err(KernelError::Validation(ValidationError { diagnostics: diags }));
+            return Err(KernelError::Validation(ValidationError {
+                diagnostics: diags,
+            }));
         }
 
         let current = self.locks.owner(&doc.document_id).await?;
@@ -120,12 +128,16 @@ impl Kernel {
             Some(who) if who == owner => {}
             Some(who) => return Err(LockError::NotOwner { current: who }.into()),
             None => {
-                self.locks.acquire(&doc.document_id, owner.clone(), self.default_ttl).await?;
+                self.locks
+                    .acquire(&doc.document_id, owner.clone(), self.default_ttl)
+                    .await?;
             }
         }
 
         let rev = self.store.store(doc).await?;
-        self.locks.renew(&doc.document_id, owner, self.default_ttl).await?;
+        self.locks
+            .renew(&doc.document_id, owner, self.default_ttl)
+            .await?;
         Ok(rev)
     }
 

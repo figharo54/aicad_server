@@ -40,21 +40,21 @@ impl DocumentStore for PgDocumentStore {
              FROM document_revisions
              WHERE document_id = $1",
         )
-            .bind(&doc.document_id)
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(|e| StoreError::Backend(format!("next revision: {e}")))?;
+        .bind(&doc.document_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|e| StoreError::Backend(format!("next revision: {e}")))?;
 
         sqlx::query(
             "INSERT INTO document_revisions (document_id, revision, body)
              VALUES ($1, $2, $3)",
         )
-            .bind(&doc.document_id)
-            .bind(next_rev)
-            .bind(&body)
-            .execute(&mut *tx)
-            .await
-            .map_err(|e| StoreError::Backend(format!("insert: {e}")))?;
+        .bind(&doc.document_id)
+        .bind(next_rev)
+        .bind(&body)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| StoreError::Backend(format!("insert: {e}")))?;
 
         tx.commit()
             .await
@@ -71,10 +71,10 @@ impl DocumentStore for PgDocumentStore {
              ORDER BY revision DESC
              LIMIT 1",
         )
-            .bind(document_id)
-            .fetch_optional(&self.pool)
-            .await
-            .map_err(|e| StoreError::Backend(format!("load: {e}")))?;
+        .bind(document_id)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(|e| StoreError::Backend(format!("load: {e}")))?;
 
         match row {
             Some((rev, body)) => {

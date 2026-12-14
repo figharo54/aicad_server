@@ -1,0 +1,6 @@
+/target
+**/target
+/desktop/node_modules
+.idea/
+*.iml
+.env

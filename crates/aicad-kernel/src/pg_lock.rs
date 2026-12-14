@@ -38,13 +38,13 @@ impl LockManager for PgLockManager {
               )
             "#,
         )
-            .bind(document_id)
-            .bind(&owner.0)
-            .bind(ttl.as_millis() as i64)
-            .execute(&self.pool)
-            .await
-            .map_err(|e| LockError::Backend(e.to_string()))?
-            .rows_affected();
+        .bind(document_id)
+        .bind(&owner.0)
+        .bind(ttl.as_millis() as i64)
+        .execute(&self.pool)
+        .await
+        .map_err(|e| LockError::Backend(e.to_string()))?
+        .rows_affected();
 
         if affected > 0 {
             return Ok(());
@@ -59,10 +59,10 @@ impl LockManager for PgLockManager {
             LIMIT 1
             "#,
         )
-            .bind(document_id)
-            .fetch_optional(&self.pool)
-            .await
-            .map_err(|e| LockError::Backend(e.to_string()))?;
+        .bind(document_id)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(|e| LockError::Backend(e.to_string()))?;
 
         match current {
             Some((who, expires)) => Err(LockError::AlreadyLocked {
@@ -93,13 +93,13 @@ impl LockManager for PgLockManager {
               AND lock_expires_at > NOW()
             "#,
         )
-            .bind(document_id)
-            .bind(&owner.0)
-            .bind(ttl.as_millis() as i64)
-            .execute(&self.pool)
-            .await
-            .map_err(|e| LockError::Backend(e.to_string()))?
-            .rows_affected();
+        .bind(document_id)
+        .bind(&owner.0)
+        .bind(ttl.as_millis() as i64)
+        .execute(&self.pool)
+        .await
+        .map_err(|e| LockError::Backend(e.to_string()))?
+        .rows_affected();
 
         if affected > 0 {
             Ok(())
@@ -120,12 +120,12 @@ impl LockManager for PgLockManager {
               AND locked_by = $2
             "#,
         )
-            .bind(document_id)
-            .bind(&owner.0)
-            .execute(&self.pool)
-            .await
-            .map_err(|e| LockError::Backend(e.to_string()))?
-            .rows_affected();
+        .bind(document_id)
+        .bind(&owner.0)
+        .execute(&self.pool)
+        .await
+        .map_err(|e| LockError::Backend(e.to_string()))?
+        .rows_affected();
 
         if affected > 0 {
             Ok(())
@@ -144,15 +144,13 @@ impl LockManager for PgLockManager {
             LIMIT 1
             "#,
         )
-            .bind(document_id)
-            .fetch_optional(&self.pool)
-            .await
-            .map_err(|e| LockError::Backend(e.to_string()))?;
+        .bind(document_id)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(|e| LockError::Backend(e.to_string()))?;
 
         Ok(match row {
-            Some((who, Some(expires))) if expires > chrono::Utc::now() => {
-                Some(LockOwner(who))
-            }
+            Some((who, Some(expires))) if expires > chrono::Utc::now() => Some(LockOwner(who)),
             _ => None,
         })
     }

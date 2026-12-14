@@ -53,8 +53,18 @@ mod tests {
             document_id: "d1".into(),
             title: "t".into(),
             nodes: vec![
-                Node { id: "a".into(), kind: "pump".into(), x: 0.0, y: 0.0 },
-                Node { id: "b".into(), kind: "tank".into(), x: 1.0, y: 1.0 },
+                Node {
+                    id: "a".into(),
+                    kind: "pump".into(),
+                    x: 0.0,
+                    y: 0.0,
+                },
+                Node {
+                    id: "b".into(),
+                    kind: "tank".into(),
+                    x: 1.0,
+                    y: 1.0,
+                },
             ],
             connections: vec![Connection {
                 id: "c1".into(),

@@ -1,8 +1,8 @@
-use actix_web::{test, web, App};
+use actix_web::{App, test, web};
+use aicad_kernel::Kernel;
 use aicad_kernel::in_memory::InMemoryStore;
 use aicad_kernel::in_memory_lock::InMemoryLockManager;
-use aicad_kernel::Kernel;
-use aicad_server::{configure, AppState};
+use aicad_server::{AppState, configure};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::broadcast;

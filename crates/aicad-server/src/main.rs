@@ -1,5 +1,5 @@
-use aicad_kernel::lock::LockManager;
 use aicad_kernel::DocumentStore;
+use aicad_kernel::lock::LockManager;
 use aicad_server::run_server;
 use std::sync::Arc;
 

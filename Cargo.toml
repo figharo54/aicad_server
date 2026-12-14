@@ -1,0 +1,52 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/aicad-protocol",
+    "crates/aicad-graph",
+    "crates/aicad-kernel",
+    "crates/aicad-server",
+    "desktop/src-tauri",
+]
+
+# Наследуемые метаданные (чтобы не дублировать в каждом крейте)
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+authors = ["figharo54"]
+license = "MIT"
+
+# Наследуемые зависимости (единые версии для всех крейтов)
+[workspace.dependencies]
+# Внутренние крейты (path dependencies)
+aicad-protocol = { path = "crates/aicad-protocol" }
+aicad-graph = { path = "crates/aicad-graph" }
+aicad-kernel = { path = "crates/aicad-kernel" }
+aicad-server = { path = "crates/aicad-server" }
+
+# Асинхронность
+tokio = { version = "1", features = ["full"] }
+async-trait = "0.1"
+
+# Web-сервер (Actix Web)
+actix-web = "4"
+actix-web-actors = "4" # Для WebSocket (если будете использовать акторы)
+actix-cors = "0.7"     # Для CORS (если нужен фронтенд)
+
+# Сериализация
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# Ошибки
+thiserror = "2"
+anyhow = "1"
+
+# Логирование
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tracing-actix-web = "0.7" # Интеграция Actix с tracing
+
+# Утилиты
+uuid = { version = "1", features = ["v4", "serde"] }
+
+# Тестирование (для E2E)
+reqwest = { version = "0.12", features = ["json"] }

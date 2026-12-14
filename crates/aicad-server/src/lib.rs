@@ -1,14 +1,14 @@
-use actix_web::{web, App, HttpResponse, HttpServer, Responder};
+use actix_cors::Cors;
+use actix_web::{App, HttpResponse, HttpServer, Responder, web};
+use actix_ws::Message;
 use aicad_kernel::lock::LockOwner;
 use aicad_kernel::{DocumentStore, Kernel, KernelError};
 use aicad_protocol::{
     Diagnostic, Document, DocumentEvent, LoadResponse, StoreResponse, ValidationErrorBody,
 };
-use actix_ws::Message;
 use futures_util::StreamExt;
 use std::sync::Arc;
 use tokio::sync::broadcast;
-use actix_cors::Cors;
 
 pub struct AppState {
     pub kernel: Kernel,
@@ -24,7 +24,7 @@ pub fn configure(cfg: &mut web::ServiceConfig) {
             .route("/documents/{id}/lock", web::post().to(acquire_lock))
             .route("/documents/{id}/lock", web::delete().to(release_lock)),
     )
-        .route("/ws/events", web::get().to(ws_events));
+    .route("/ws/events", web::get().to(ws_events));
 }
 
 /// Владелец из заголовка `x-user` (для демо). Позже — из JWT.
@@ -96,7 +96,9 @@ async fn get_document(
         Err(KernelError::Storage(e)) => {
             Err(actix_web::error::ErrorInternalServerError(e.to_string()))
         }
-        Err(_) => Err(actix_web::error::ErrorInternalServerError("unexpected error")),
+        Err(_) => Err(actix_web::error::ErrorInternalServerError(
+            "unexpected error",
+        )),
     }
 }
 
@@ -106,13 +108,14 @@ async fn export_document(
 ) -> actix_web::Result<impl Responder> {
     let id = path.into_inner();
     match state.kernel.load_document(&id).await {
-        Ok(Some((revision, doc))) => {
-            Ok(HttpResponse::Ok()
-                .content_type("application/json")
-                .insert_header(("Content-Disposition", format!("attachment; filename=\"{id}.json\"")))
-                .insert_header(("X-Revision", revision.to_string()))
-                .json(doc))
-        }
+        Ok(Some((revision, doc))) => Ok(HttpResponse::Ok()
+            .content_type("application/json")
+            .insert_header((
+                "Content-Disposition",
+                format!("attachment; filename=\"{id}.json\""),
+            ))
+            .insert_header(("X-Revision", revision.to_string()))
+            .json(doc)),
         Ok(None) => Ok(HttpResponse::NotFound().finish()),
         Err(e) => Err(actix_web::error::ErrorInternalServerError(e.to_string())),
     }
@@ -216,15 +219,14 @@ pub async fn run_server(
     HttpServer::new(move || {
         App::new()
             .wrap(
-                Cors::permissive()
-                // Для демо разрешаем всё. В продакшене — ограничить origin.
+                Cors::permissive(), // Для демо разрешаем всё. В продакшене — ограничить origin.
             )
             .app_data(state.clone())
             .configure(configure)
     })
-        .bind(bind)?
-        .run()
-        .await
+    .bind(bind)?
+    .run()
+    .await
     //    .run()
     //    .await
     //HttpServer::new(move || App::new().app_data(state.clone()).configure(configure))
@@ -232,5 +234,4 @@ pub async fn run_server(
     //    .run()
     //    .await
     // ...
-
 }

@@ -20,8 +20,8 @@ impl DocumentStore for InMemoryStore {
 
     async fn load(&self, id: &str) -> Result<Option<(i64, Document)>, StoreError> {
         let map = self.inner.lock().await;
-        Ok(map.get(id).and_then(|v| {
-            v.last().cloned().map(|d| (v.len() as i64, d))
-        }))
+        Ok(map
+            .get(id)
+            .and_then(|v| v.last().cloned().map(|d| (v.len() as i64, d))))
     }
 }
