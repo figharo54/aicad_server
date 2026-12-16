@@ -81,7 +81,7 @@ async fn e2e_full_scenario() {
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 409);
 
-    // 5. POST — Боб пытается сохранить без блокировки → 409
+    // 5. POST — Боб пытается сохранить без блокировки → 201
     let req = test::TestRequest::post()
         .uri("/api/documents")
         .insert_header(("content-type", "application/json"))
@@ -181,4 +181,90 @@ async fn e2e_missing_document_returns_404() {
         .to_request();
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 404);
+}
+
+#[actix_web::test]
+async fn e2e_element_locks_allow_parallel_edits() {
+    let app = build_app().await;
+
+    // 1. Алиса загружает документ (ревизия 1)
+    let doc = r#"{
+        "format_version": 1,
+        "document_id": "parallel-doc",
+        "title": "Parallel",
+        "nodes": [
+            {"id": "pump-1", "kind": "pump", "x": 0, "y": 0},
+            {"id": "tank-1", "kind": "tank", "x": 100, "y": 0}
+        ],
+        "connections": [
+            {"id": "pipe-1", "from": "pump-1", "to": "tank-1"}
+        ]
+    }"#;
+    let req = test::TestRequest::post()
+        .uri("/api/documents")
+        .insert_header(("content-type", "application/json"))
+        .insert_header(("x-user", "alice"))
+        .set_payload(doc)
+        .to_request();
+    assert_eq!(test::call_service(&app, req).await.status(), 201);
+
+    // 2. Алиса блокирует pump-1
+    let req = test::TestRequest::post()
+        .uri("/api/documents/parallel-doc/elements/pump-1/lock")
+        .insert_header(("x-user", "alice"))
+        .to_request();
+    assert_eq!(test::call_service(&app, req).await.status(), 200);
+
+    // 3. Боб блокирует tank-1 (другой элемент — должен успеть)
+    let req = test::TestRequest::post()
+        .uri("/api/documents/parallel-doc/elements/tank-1/lock")
+        .insert_header(("x-user", "bob"))
+        .to_request();
+    assert_eq!(test::call_service(&app, req).await.status(), 200);
+
+    // 4. Боб пытается блокировать pump-1 (занят Алисой) → 409
+    let req = test::TestRequest::post()
+        .uri("/api/documents/parallel-doc/elements/pump-1/lock")
+        .insert_header(("x-user", "bob"))
+        .to_request();
+    assert_eq!(test::call_service(&app, req).await.status(), 409);
+
+    // 5. Алиса меняет pump-1 (x: 0 → 10), сохраняет
+    let doc_alice = doc.replace(
+        r#"{"id": "pump-1", "kind": "pump", "x": 0, "y": 0}"#,
+        r#"{"id": "pump-1", "kind": "pump", "x": 10, "y": 0}"#,
+    );
+    let req = test::TestRequest::post()
+        .uri("/api/documents")
+        .insert_header(("content-type", "application/json"))
+        .insert_header(("x-user", "alice"))
+        .set_payload(doc_alice.clone())
+        .to_request();
+    assert_eq!(test::call_service(&app, req).await.status(), 201);
+
+    // 6. Боб меняет tank-1 (x: 100 → 110), сохраняет
+    let doc_bob = doc_alice.replace(
+        r#"{"id": "tank-1", "kind": "tank", "x": 100, "y": 0}"#,
+        r#"{"id": "tank-1", "kind": "tank", "x": 110, "y": 0}"#,
+    );
+    let req = test::TestRequest::post()
+        .uri("/api/documents")
+        .insert_header(("content-type", "application/json"))
+        .insert_header(("x-user", "bob"))
+        .set_payload(doc_bob.clone())
+        .to_request();
+    assert_eq!(test::call_service(&app, req).await.status(), 201);
+
+    // 7. Боб пытается изменить pump-1 (занят Алисой) → 409
+    let doc_bob_bad = doc_bob.replace(
+        r#"{"id": "pump-1", "kind": "pump", "x": 10, "y": 0}"#,
+        r#"{"id": "pump-1", "kind": "pump", "x": 999, "y": 0}"#,
+    );
+    let req = test::TestRequest::post()
+        .uri("/api/documents")
+        .insert_header(("content-type", "application/json"))
+        .insert_header(("x-user", "bob"))
+        .set_payload(doc_bob_bad)
+        .to_request();
+    assert_eq!(test::call_service(&app, req).await.status(), 409);
 }

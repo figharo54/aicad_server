@@ -14,6 +14,7 @@ use lock::{LockError, LockManager, LockOwner};
 use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
+use std::collections::HashSet;
 
 #[async_trait]
 pub trait DocumentStore: Send + Sync {
@@ -111,11 +112,16 @@ impl Kernel {
         Ok(())
     }
 
+    pub async fn load_document(&self, id: &str) -> Result<Option<(i64, Document)>, KernelError> {
+        Ok(self.store.load(id).await?)
+    }
+
     pub async fn store_document(
         &self,
         doc: &Document,
         owner: LockOwner,
     ) -> Result<i64, KernelError> {
+        // 1. Валидация графа
         let diags = check_connections(doc);
         if !diags.is_empty() {
             return Err(KernelError::Validation(ValidationError {
@@ -123,25 +129,105 @@ impl Kernel {
             }));
         }
 
+        // 2. Проверка блокировки документа
+        //    Документ не блокируется автоматически: блокировки только явные
+        //    (через acquire_lock или acquire_element_lock). Если документ
+        //    заблокирован другим владельцем — отказ. Если не заблокирован —
+        //    проверяем только изменённые элементы (ниже).
         let current = self.locks.owner(&doc.document_id).await?;
-        match current {
-            Some(who) if who == owner => {}
-            Some(who) => return Err(LockError::NotOwner { current: who }.into()),
-            None => {
-                self.locks
-                    .acquire(&doc.document_id, owner.clone(), self.default_ttl)
-                    .await?;
+        match &current {
+            Some(who) if who == &owner => {}
+            Some(who) => return Err(LockError::NotOwner { current: who.clone() }.into()),
+            None => {}
+        }
+
+        // 3. Проверка блокировок изменённых элементов
+        let previous = self.store.load(&doc.document_id).await?;
+        let changed = changed_elements(previous.as_ref().map(|(_, d)| d), doc);
+        for element_id in &changed {
+            if let Some(lock_owner) = self.locks.element_owner(&doc.document_id, element_id).await? {
+                if lock_owner != owner {
+                    return Err(LockError::NotOwner { current: lock_owner }.into());
+                }
             }
         }
 
+        // 4. Сохранение
         let rev = self.store.store(doc).await?;
-        self.locks
-            .renew(&doc.document_id, owner, self.default_ttl)
-            .await?;
+        if current.is_some() {
+            self.locks
+                .renew(&doc.document_id, owner, self.default_ttl)
+                .await?;
+        }
         Ok(rev)
     }
 
-    pub async fn load_document(&self, id: &str) -> Result<Option<(i64, Document)>, KernelError> {
-        Ok(self.store.load(id).await?)
+    pub async fn acquire_element_lock(
+        &self,
+        document_id: &str,
+        element_id: &str,
+        owner: LockOwner,
+    ) -> Result<(), KernelError> {
+        self.locks
+            .acquire_element(document_id, element_id, owner, self.default_ttl)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn release_element_lock(
+        &self,
+        document_id: &str,
+        element_id: &str,
+        owner: LockOwner,
+    ) -> Result<(), KernelError> {
+        self.locks
+            .release_element(document_id, element_id, owner)
+            .await?;
+        Ok(())
     }
 }
+fn changed_elements(prev: Option<&Document>, next: &Document) -> HashSet<String> {
+    let prev_nodes: HashSet<&str> = prev
+        .map(|d| d.nodes.iter().map(|n| n.id.as_str()).collect())
+        .unwrap_or_default();
+    let prev_conns: HashSet<&str> = prev
+        .map(|d| d.connections.iter().map(|c| c.id.as_str()).collect())
+        .unwrap_or_default();
+
+    let mut changed = HashSet::new();
+
+    for node in &next.nodes {
+        let prev_node = prev.and_then(|d| d.nodes.iter().find(|n| n.id == node.id));
+        let is_changed = match prev_node {
+            Some(p) => p.kind != node.kind || p.x != node.x || p.y != node.y,
+            None => true,
+        };
+        if is_changed {
+            changed.insert(node.id.clone());
+        }
+    }
+    for id in prev_nodes {
+        if !next.nodes.iter().any(|n| n.id == id) {
+            changed.insert(id.to_string());
+        }
+    }
+
+    for conn in &next.connections {
+        let prev_conn = prev.and_then(|d| d.connections.iter().find(|c| c.id == conn.id));
+        let is_changed = match prev_conn {
+            Some(p) => p.from != conn.from || p.to != conn.to,
+            None => true,
+        };
+        if is_changed {
+            changed.insert(conn.id.clone());
+        }
+    }
+    for id in prev_conns {
+        if !next.connections.iter().any(|c| c.id == id) {
+            changed.insert(id.to_string());
+        }
+    }
+
+    changed
+}
+

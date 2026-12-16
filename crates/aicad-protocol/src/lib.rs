@@ -9,7 +9,7 @@ pub struct Document {
     pub connections: Vec<Connection>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Node {
     pub id: String,
     pub kind: String,
@@ -17,7 +17,7 @@ pub struct Node {
     pub y: f64,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Connection {
     pub id: String,
     pub from: String,
@@ -67,4 +67,7 @@ pub enum DocumentEvent {
         revision: i64,
         owner: String,
     },
+    ElementLocked { document_id: String, element_id: String, owner: String },
+    ElementUnlocked { document_id: String, element_id: String, owner: String },
 }
+

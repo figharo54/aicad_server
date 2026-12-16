@@ -72,25 +72,25 @@ pub trait LockManager: Send + Sync {
     // Kernel при этом не меняется: он просто вызывает
     // lock_manager.acquire_element(...) вместо acquire(...).
     //
-    // async fn acquire_element(
-    //     &self,
-    //     document_id: &str,
-    //     element_id: &str,
-    //     owner: LockOwner,
-    //     ttl: Duration,
-    // ) -> Result<(), LockError>;
+     async fn acquire_element(
+         &self,
+         document_id: &str,
+         element_id: &str,
+         owner: LockOwner,
+         ttl: Duration,
+     ) -> Result<(), LockError>;
     //
-    // async fn release_element(
-    //     &self,
-    //     document_id: &str,
-    //     element_id: &str,
-    //     owner: LockOwner,
-    // ) -> Result<(), LockError>;
+     async fn release_element(
+         &self,
+         document_id: &str,
+         element_id: &str,
+         owner: LockOwner,
+     ) -> Result<(), LockError>;
     //
-    // async fn element_owner(
-    //     &self,
-    //     document_id: &str,
-    //     element_id: &str,
-    // ) -> Result<Option<LockOwner>, LockError>;
+     async fn element_owner(
+         &self,
+         document_id: &str,
+         element_id: &str,
+     ) -> Result<Option<LockOwner>, LockError>;
     // ============================================================
 }

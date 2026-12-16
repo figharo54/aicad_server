@@ -22,9 +22,17 @@ pub fn configure(cfg: &mut web::ServiceConfig) {
             .route("/documents/{id}", web::get().to(get_document))
             .route("/documents/{id}/export", web::get().to(export_document))
             .route("/documents/{id}/lock", web::post().to(acquire_lock))
-            .route("/documents/{id}/lock", web::delete().to(release_lock)),
-    )
-    .route("/ws/events", web::get().to(ws_events));
+            .route("/documents/{id}/lock", web::delete().to(release_lock))
+            .route(
+                "/documents/{id}/elements/{element_id}/lock",
+                web::post().to(acquire_element_lock),
+            )
+            .route(
+                "/documents/{id}/elements/{element_id}/lock",
+                web::delete().to(release_element_lock),
+            )
+            .route("/ws/events", web::get().to(ws_events)),
+    );
 }
 
 /// Владелец из заголовка `x-user` (для демо). Позже — из JWT.
@@ -72,10 +80,13 @@ async fn post_document(
             };
             Ok(HttpResponse::UnprocessableEntity().json(body))
         }
-        Err(KernelError::Lock(e)) => Ok(HttpResponse::Conflict().json(serde_json::json!({
-            "error": "lock_conflict",
-            "detail": e.to_string(),
-        }))),
+        Err(KernelError::Lock(e)) => {
+            eprintln!("[post_document] lock error: {e}");
+            Ok(HttpResponse::Conflict().json(serde_json::json!({
+        "error": "lock_conflict",
+        "detail": e.to_string(),
+            })))
+        }
         Err(KernelError::Storage(e)) => {
             Err(actix_web::error::ErrorInternalServerError(e.to_string()))
         }
@@ -132,6 +143,54 @@ async fn acquire_lock(
         Ok(()) => {
             let _ = state.events.send(DocumentEvent::Locked {
                 document_id: id,
+                owner: owner.0,
+            });
+            Ok(HttpResponse::Ok().finish())
+        }
+        Err(KernelError::Lock(e)) => Ok(HttpResponse::Conflict().json(serde_json::json!({
+            "error": "lock_conflict",
+            "detail": e.to_string(),
+        }))),
+        Err(e) => Err(actix_web::error::ErrorInternalServerError(e.to_string())),
+    }
+}
+
+async fn acquire_element_lock(
+    state: web::Data<AppState>,
+    path: web::Path<(String, String)>,
+    req: actix_web::HttpRequest,
+) -> actix_web::Result<impl Responder> {
+    let (doc_id, element_id) = path.into_inner();
+    let owner = extract_owner(&req);
+    match state.kernel.acquire_element_lock(&doc_id, &element_id, owner.clone()).await {
+        Ok(()) => {
+            let _ = state.events.send(DocumentEvent::ElementLocked {
+                document_id: doc_id,
+                element_id,
+                owner: owner.0,
+            });
+            Ok(HttpResponse::Ok().finish())
+        }
+        Err(KernelError::Lock(e)) => Ok(HttpResponse::Conflict().json(serde_json::json!({
+            "error": "lock_conflict",
+            "detail": e.to_string(),
+        }))),
+        Err(e) => Err(actix_web::error::ErrorInternalServerError(e.to_string())),
+    }
+}
+
+async fn release_element_lock(
+    state: web::Data<AppState>,
+    path: web::Path<(String, String)>,
+    req: actix_web::HttpRequest,
+) -> actix_web::Result<impl Responder> {
+    let (doc_id, element_id) = path.into_inner();
+    let owner = extract_owner(&req);
+    match state.kernel.release_element_lock(&doc_id, &element_id, owner.clone()).await {
+        Ok(()) => {
+            let _ = state.events.send(DocumentEvent::ElementUnlocked {
+                document_id: doc_id,
+                element_id,
                 owner: owner.0,
             });
             Ok(HttpResponse::Ok().finish())
