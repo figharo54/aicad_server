@@ -91,7 +91,8 @@ DATABASE_URL=postgres://aicad:aicad@localhost:5432/aicad \
 | GET    | /ws/events                                     | WebSocket-канал событий                  |
 | POST   | /api/documents/{id}/elements/{element_id}/lock | Взять блокировку элемента                |
 | DELETE | /api/documents/{id}/elements/{element_id}/lock | Снять блокировку элемента                |
-Заголовок `x-user: alice` (в демо) имитирует авторизацию.
+
+Заголовок `x-user: alice` имитирует авторизацию.
 
 Пример:
 ```text
