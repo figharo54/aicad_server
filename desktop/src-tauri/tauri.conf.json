@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "aicad_demo",
+  "productName": "aicad",
   "version": "0.1.0",
   "identifier": "com.tauri.dev",
   "build": {
@@ -9,7 +9,7 @@
   "app": {
     "windows": [
       {
-        "title": "AICAD Demo",
+        "title": "AICAD",
         "width": 800,
         "height": 600,
         "resizable": true,

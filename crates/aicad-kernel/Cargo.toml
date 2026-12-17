@@ -5,7 +5,7 @@ edition.workspace = true
 
 [features]
 default = []
-postgres = ["dep:sqlx"]
+postgres = ["dep:sqlx", "dep:chrono"]
 
 [dependencies]
 aicad-protocol = { workspace = true }

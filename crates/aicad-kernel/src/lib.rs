@@ -11,10 +11,10 @@ use aicad_graph::check_connections;
 use aicad_protocol::Document;
 use async_trait::async_trait;
 use lock::{LockError, LockManager, LockOwner};
+use std::collections::HashSet;
 use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
-use std::collections::HashSet;
 
 #[async_trait]
 pub trait DocumentStore: Send + Sync {
@@ -137,7 +137,12 @@ impl Kernel {
         let current = self.locks.owner(&doc.document_id).await?;
         match &current {
             Some(who) if who == &owner => {}
-            Some(who) => return Err(LockError::NotOwner { current: who.clone() }.into()),
+            Some(who) => {
+                return Err(LockError::NotOwner {
+                    current: who.clone(),
+                }
+                .into());
+            }
             None => {}
         }
 
@@ -145,9 +150,16 @@ impl Kernel {
         let previous = self.store.load(&doc.document_id).await?;
         let changed = changed_elements(previous.as_ref().map(|(_, d)| d), doc);
         for element_id in &changed {
-            if let Some(lock_owner) = self.locks.element_owner(&doc.document_id, element_id).await? {
+            if let Some(lock_owner) = self
+                .locks
+                .element_owner(&doc.document_id, element_id)
+                .await?
+            {
                 if lock_owner != owner {
-                    return Err(LockError::NotOwner { current: lock_owner }.into());
+                    return Err(LockError::NotOwner {
+                        current: lock_owner,
+                    }
+                    .into());
                 }
             }
         }
@@ -230,4 +242,3 @@ fn changed_elements(prev: Option<&Document>, next: &Document) -> HashSet<String>
 
     changed
 }
-

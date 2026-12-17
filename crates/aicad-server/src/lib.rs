@@ -83,9 +83,9 @@ async fn post_document(
         Err(KernelError::Lock(e)) => {
             eprintln!("[post_document] lock error: {e}");
             Ok(HttpResponse::Conflict().json(serde_json::json!({
-        "error": "lock_conflict",
-        "detail": e.to_string(),
-            })))
+            "error": "lock_conflict",
+            "detail": e.to_string(),
+                })))
         }
         Err(KernelError::Storage(e)) => {
             Err(actix_web::error::ErrorInternalServerError(e.to_string()))
@@ -162,7 +162,11 @@ async fn acquire_element_lock(
 ) -> actix_web::Result<impl Responder> {
     let (doc_id, element_id) = path.into_inner();
     let owner = extract_owner(&req);
-    match state.kernel.acquire_element_lock(&doc_id, &element_id, owner.clone()).await {
+    match state
+        .kernel
+        .acquire_element_lock(&doc_id, &element_id, owner.clone())
+        .await
+    {
         Ok(()) => {
             let _ = state.events.send(DocumentEvent::ElementLocked {
                 document_id: doc_id,
@@ -186,7 +190,11 @@ async fn release_element_lock(
 ) -> actix_web::Result<impl Responder> {
     let (doc_id, element_id) = path.into_inner();
     let owner = extract_owner(&req);
-    match state.kernel.release_element_lock(&doc_id, &element_id, owner.clone()).await {
+    match state
+        .kernel
+        .release_element_lock(&doc_id, &element_id, owner.clone())
+        .await
+    {
         Ok(()) => {
             let _ = state.events.send(DocumentEvent::ElementUnlocked {
                 document_id: doc_id,

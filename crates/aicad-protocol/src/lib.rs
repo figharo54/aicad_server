@@ -67,7 +67,14 @@ pub enum DocumentEvent {
         revision: i64,
         owner: String,
     },
-    ElementLocked { document_id: String, element_id: String, owner: String },
-    ElementUnlocked { document_id: String, element_id: String, owner: String },
+    ElementLocked {
+        document_id: String,
+        element_id: String,
+        owner: String,
+    },
+    ElementUnlocked {
+        document_id: String,
+        element_id: String,
+        owner: String,
+    },
 }
-
