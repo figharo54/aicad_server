@@ -83,15 +83,12 @@ impl LockManager for PgLockManager {
     ) -> Result<(), LockError> {
         let affected = sqlx::query(
             r#"
-            UPDATE document_revisions
-            SET lock_expires_at = NOW() + ($3 || ' milliseconds')::interval
-            WHERE document_id = $1
-              AND revision = (
-                  SELECT MAX(revision) FROM document_revisions WHERE document_id = $1
-              )
-              AND locked_by = $2
-              AND lock_expires_at > NOW()
-            "#,
+        UPDATE document_revisions
+        SET lock_expires_at = NOW() + ($3 || ' milliseconds')::interval
+        WHERE document_id = $1
+          AND locked_by = $2
+          AND lock_expires_at > NOW()
+        "#,
         )
         .bind(document_id)
         .bind(&owner.0)
@@ -111,14 +108,11 @@ impl LockManager for PgLockManager {
     async fn release(&self, document_id: &str, owner: LockOwner) -> Result<(), LockError> {
         let affected = sqlx::query(
             r#"
-            UPDATE document_revisions
-            SET locked_by = NULL, lock_expires_at = NULL
-            WHERE document_id = $1
-              AND revision = (
-                  SELECT MAX(revision) FROM document_revisions WHERE document_id = $1
-              )
-              AND locked_by = $2
-            "#,
+        UPDATE document_revisions
+        SET locked_by = NULL, lock_expires_at = NULL
+        WHERE document_id = $1
+          AND locked_by = $2
+        "#,
         )
         .bind(document_id)
         .bind(&owner.0)

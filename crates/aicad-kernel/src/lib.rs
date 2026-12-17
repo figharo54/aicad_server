@@ -154,13 +154,12 @@ impl Kernel {
                 .locks
                 .element_owner(&doc.document_id, element_id)
                 .await?
+                && lock_owner != owner
             {
-                if lock_owner != owner {
-                    return Err(LockError::NotOwner {
-                        current: lock_owner,
-                    }
-                    .into());
+                return Err(LockError::NotOwner {
+                    current: lock_owner,
                 }
+                .into());
             }
         }
 
