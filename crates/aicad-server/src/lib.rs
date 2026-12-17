@@ -1,6 +1,7 @@
 use actix_cors::Cors;
 use actix_web::{App, HttpResponse, HttpServer, Responder, web};
 use actix_ws::Message;
+use aicad_kernel::format::FormatRegistry;
 use aicad_kernel::lock::LockOwner;
 use aicad_kernel::{DocumentStore, Kernel, KernelError};
 use aicad_protocol::{
@@ -13,6 +14,7 @@ use tokio::sync::broadcast;
 pub struct AppState {
     pub kernel: Kernel,
     pub events: broadcast::Sender<DocumentEvent>,
+    pub formats: Arc<FormatRegistry>, // <-- добавить
 }
 
 pub fn configure(cfg: &mut web::ServiceConfig) {
@@ -47,19 +49,40 @@ fn extract_owner(req: &actix_web::HttpRequest) -> LockOwner {
 
 async fn post_document(
     state: web::Data<AppState>,
-    payload: web::Json<Document>,
+    body: web::Bytes,
     req: actix_web::HttpRequest,
 ) -> actix_web::Result<impl Responder> {
     let owner = extract_owner(&req);
-    match state.kernel.store_document(&payload, owner.clone()).await {
+
+    let content_type = req
+        .headers()
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("application/octet-stream");
+
+    // 1. Определяем формат и парсим в Document.
+    let doc: Document = if content_type.starts_with("application/json") {
+        serde_json::from_slice(&body)
+            .map_err(|e| actix_web::error::ErrorBadRequest(format!("invalid JSON: {e}")))?
+    } else {
+        let (doc, format_id) = state
+            .formats
+            .detect_and_parse(&body)
+            .map_err(|e| actix_web::error::ErrorBadRequest(format!("parse error: {e}")))?;
+        eprintln!("[post_document] detected format: {format_id}");
+        doc
+    };
+
+    // 2. Валидация, блокировки, сохранение — как раньше.
+    match state.kernel.store_document(&doc, owner.clone()).await {
         Ok(rev) => {
             let _ = state.events.send(DocumentEvent::Saved {
-                document_id: payload.document_id.clone(),
+                document_id: doc.document_id.clone(),
                 revision: rev,
                 owner: owner.0.clone(),
             });
             Ok(HttpResponse::Created().json(StoreResponse {
-                document_id: payload.document_id.clone(),
+                document_id: doc.document_id.clone(),
                 revision: rev,
                 status: "stored",
             }))
@@ -80,13 +103,10 @@ async fn post_document(
             };
             Ok(HttpResponse::UnprocessableEntity().json(body))
         }
-        Err(KernelError::Lock(e)) => {
-            eprintln!("[post_document] lock error: {e}");
-            Ok(HttpResponse::Conflict().json(serde_json::json!({
+        Err(KernelError::Lock(e)) => Ok(HttpResponse::Conflict().json(serde_json::json!({
             "error": "lock_conflict",
             "detail": e.to_string(),
-                })))
-        }
+        }))),
         Err(KernelError::Storage(e)) => {
             Err(actix_web::error::ErrorInternalServerError(e.to_string()))
         }
@@ -274,6 +294,7 @@ async fn ws_events(
 pub async fn run_server(
     store: Arc<dyn DocumentStore>,
     locks: Arc<dyn aicad_kernel::lock::LockManager>,
+    formats: Arc<FormatRegistry>,
     bind: &str,
 ) -> std::io::Result<()> {
     let kernel = Kernel::new(store, locks, std::time::Duration::from_secs(300));
@@ -281,24 +302,15 @@ pub async fn run_server(
     let state = web::Data::new(AppState {
         kernel,
         events: events_tx,
+        formats,
     });
-
     HttpServer::new(move || {
         App::new()
-            .wrap(
-                Cors::permissive(), // Для демо разрешаем всё. В продакшене — ограничить origin.
-            )
+            .wrap(Cors::permissive())
             .app_data(state.clone())
             .configure(configure)
     })
     .bind(bind)?
     .run()
     .await
-    //    .run()
-    //    .await
-    //HttpServer::new(move || App::new().app_data(state.clone()).configure(configure))
-    //    .bind(bind)?
-    //    .run()
-    //    .await
-    // ...
 }

@@ -2,6 +2,8 @@ pub mod in_memory;
 pub mod in_memory_lock;
 pub mod lock;
 
+pub mod format;
+
 #[cfg(feature = "postgres")]
 pub mod pg_lock;
 #[cfg(feature = "postgres")]

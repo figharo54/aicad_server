@@ -7,6 +7,8 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::broadcast;
 
+use aicad_kernel::format::FormatRegistry;
+
 async fn build_app() -> impl actix_web::dev::Service<
     actix_http::Request,
     Response = actix_web::dev::ServiceResponse,
@@ -16,10 +18,12 @@ async fn build_app() -> impl actix_web::dev::Service<
     let locks = Arc::new(InMemoryLockManager::new());
     let kernel = Kernel::new(store, locks, Duration::from_secs(300));
     let (events_tx, _) = broadcast::channel(64);
+    let formats = Arc::new(FormatRegistry::with_defaults()); // <-- добавить
 
     let state = web::Data::new(AppState {
         kernel,
         events: events_tx,
+        formats, // <-- добавить
     });
 
     test::init_service(App::new().app_data(state).configure(configure)).await
@@ -267,4 +271,46 @@ async fn e2e_element_locks_allow_parallel_edits() {
         .set_payload(doc_bob_bad)
         .to_request();
     assert_eq!(test::call_service(&app, req).await.status(), 409);
+}
+
+/// Проверяет, что `POST /api/documents` с `Content-Type: application/octet-stream`
+/// проходит через `FormatRegistry::detect_and_parse` и сохраняет документ.
+#[actix_web::test]
+async fn e2e_octet_stream_uses_format_registry() {
+    let app = build_app().await;
+
+    // JSON-документ, отправленный как application/octet-stream.
+    // FormatRegistry должен распознать его как `aicad-json`
+    // (AicadJsonFormat::can_parse пробует serde_json::from_slice).
+    let doc = r#"{
+        "format_version": 1,
+        "document_id": "octet-doc",
+        "title": "Octet Stream",
+        "nodes": [
+            {"id": "n1", "kind": "pump", "x": 0, "y": 0}
+        ],
+        "connections": []
+    }"#;
+
+    let req = test::TestRequest::post()
+        .uri("/api/documents")
+        .insert_header(("content-type", "application/octet-stream"))
+        .insert_header(("x-user", "alice"))
+        .set_payload(doc)
+        .to_request();
+    let resp = test::call_service(&app, req).await;
+    assert_eq!(resp.status(), 201);
+
+    let body: serde_json::Value = test::read_body_json(resp).await;
+    assert_eq!(body["document_id"], "octet-doc");
+    assert_eq!(body["revision"], 1);
+
+    // Проверяем, что документ действительно сохранён (GET).
+    let req = test::TestRequest::get()
+        .uri("/api/documents/octet-doc")
+        .to_request();
+    let resp = test::call_service(&app, req).await;
+    assert_eq!(resp.status(), 200);
+    let body: serde_json::Value = test::read_body_json(resp).await;
+    assert_eq!(body["document"]["title"], "Octet Stream");
 }

@@ -1,4 +1,5 @@
 use aicad_kernel::DocumentStore;
+use aicad_kernel::format::FormatRegistry;
 use aicad_kernel::lock::LockManager;
 use aicad_server::run_server;
 use std::sync::Arc;
@@ -44,11 +45,12 @@ async fn make_backends() -> (Arc<dyn DocumentStore>, Arc<dyn LockManager>) {
 #[actix_web::main]
 async fn main() -> std::io::Result<()> {
     let (store, locks) = make_backends().await;
+    let formats = Arc::new(FormatRegistry::with_defaults());
 
     let bind = std::env::var("BIND").unwrap_or_else(|_| "127.0.0.1:8080".into());
     println!("AICAD server listening on http://{bind}");
     println!("  REST: http://{bind}/api/documents");
     println!("  WS:   ws://{bind}/ws/events");
 
-    run_server(store, locks, &bind).await
+    run_server(store, locks, formats, &bind).await
 }
