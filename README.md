@@ -44,7 +44,12 @@ Vue (Tauri или браузер) ──HTTP──► Actix (aicad-server)
 - **Экспорт канонического JSON.** `GET /api/documents/{id}/export` возвращает
   последнюю ревизию в исходном формате (без обёртки `revision`), чтобы файл
   можно было открыть в другой CAD-системе. Версия ревизии передаётся в
-  заголовке `X-Revision`, не засоряя сам документ метаданными.
+  заголовке `X-Revision`, не засоряя сам документ метаданными. 
+- **`Document` как канонический IR (intermediate representation).** `Document` —
+  это не только «родной» JSON для инженерных схем (ЕСКД / ГОСТ Э3), но и
+  потенциальное промежуточное представление для CAD-примитивов. `CadFormat` —
+  это порт, а `AicadJsonFormat`, `DxfFormat`, `DwgFormat` — адаптеры. Это
+  позволяет работать с разными форматами через одну модель и один UI.
 
 
 ## Быстрый старт (in-memory)
@@ -122,6 +127,58 @@ AICAD поддерживает два уровня блокировок:
 | Элемент | `LockManager::acquire_element` | `POST /api/documents/{id}/elements/{element_id}/lock` | Независимая: разные элементы можно редактировать параллельно |
 
 Снятие — соответствующими `DELETE`-эндпоинтами.
+
+## Форматы и IR (intermediate representation)
+
+`Document` — каноническое представление схемы. Форматы — это **порты**
+(`CadFormat`), а конкретные реализации (`AicadJsonFormat`, `DxfFormat`,
+`DwgFormat`) — **адаптеры**.
+
+### Контракт `CadFormat`
+
+```rust
+pub trait CadFormat: Send + Sync {
+    fn format_id(&self) -> &'static str;
+    fn format_name(&self) -> &'static str;
+    fn can_parse(&self, data: &[u8]) -> bool;
+    fn parse(&self, data: &[u8]) -> Result<Document, ParseError>;
+    fn supports_write(&self) -> bool;
+    fn serialize(&self, doc: &Document) -> Result<Vec<u8>, SerializeError>;
+}
+```
+## Реестр форматов
+FormatRegistry (в aicad-kernel::format) хранит зарегистрированные форматы и
+умеет определять формат по данным:
+```
+let registry = FormatRegistry::with_defaults(); // AicadJsonFormat (+ DxfFormat в будущем)
+let (doc, format_id) = registry.detect_and_parse(&bytes)?;
+```
+## Текущие и планируемые форматы
+
+|  Формат                        | format_id       | Статус                  |
+| ------------------------------ | --------------- | ----------------------- |
+| AICAD JSON (ЕСКД / ГОСТ Э3)    | aicad-json	    |Реализован               |
+| DXF (AutoCAD)                  | dxf	            |В планах (через acadrust)|
+| DWG (AutoCAD)                  | dwg	            |В планах (через acadrust)|
+
+## Зачем IR
+- **Совместимость: один Document для JSON, DXF, DWG — открыть DXF в AICAD,
+отредактировать (в будущем), экспортировать обратно.
+- **Расширяемость: новый формат — это новый адаптер CadFormat, без
+изменения Kernel и server.
+- **Редактирование: Document — то, что редактирует UI (Vue). В будущем —
+редактирование JSON-схемы в браузере/Tauri с синхронизацией через WebSocket.
+- **Маппинг CAD-сущностей (DXF → Document)
+
+|acadrust               |Document   |Комментарий   |
+|-----------------------|-----------|--------------|
+|EntityType::Insert (блок)  |Node   |Блок = функциональный элемент   |
+|EntityType::Line  |Connection   |Линия = связь между блоками   |
+|EntityType::LwPolyline   |Connection (или несколько)   |Полилиния = шина/жгут   |
+|EntityType::Text / MText   |метаданные Node   |Подписи   |
+|EntityType::Circle, Arc   |Node (kind = "circle"/"arc")   |Если элемент схемы   |
+		
+Node.id / Connection.id — из handle сущности (стабильные).
 
 ### Как это работает в `Kernel::store_document`
 
