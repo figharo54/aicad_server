@@ -50,6 +50,9 @@ Vue (Tauri или браузер) ──HTTP──► Actix (aicad-server)
   потенциальное промежуточное представление для CAD-примитивов. `CadFormat` —
   это порт, а `AicadJsonFormat`, `DxfFormat`, `DwgFormat` — адаптеры. Это
   позволяет работать с разными форматами через одну модель и один UI.
+- **DXF-адаптер реализован** через `acadrust`: `Insert` (блок) → `Node`,
+    `Line` → `Connection` (по ближайшим `Insert`). Поддерживается чтение и запись.
+    E2E-тест: `POST /api/documents` с `application/octet-stream` (DXF) → 201.
 
 
 ## Быстрый старт (in-memory)
@@ -155,11 +158,11 @@ let (doc, format_id) = registry.detect_and_parse(&bytes)?;
 ```
 ## Текущие и планируемые форматы
 
-|  Формат                        | format_id       | Статус                  |
+|  Формат                        | `format_id`       | Статус                  |
 | ------------------------------ | --------------- | ----------------------- |
-| AICAD JSON (ЕСКД / ГОСТ Э3)    | aicad-json	    |Реализован               |
-| DXF (AutoCAD)                  | dxf	            |В планах (через acadrust)|
-| DWG (AutoCAD)                  | dwg	            |В планах (через acadrust)|
+| AICAD JSON (ЕСКД / ГОСТ Э3)    | `aicad-json`	    |Реализован               |
+| DXF (AutoCAD)                  | `dxf`	            |Реализован (через `acadrust`)|
+| DWG (AutoCAD)                  | `dwg`            |В планах (через acadrust)|
 
 ## Зачем IR
 - **Совместимость: один Document для JSON, DXF, DWG — открыть DXF в AICAD,
