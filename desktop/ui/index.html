@@ -6,16 +6,15 @@
     <script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
     <style>
         body { font-family: system-ui, sans-serif; margin: 0; padding: 20px; background: #f5f5f5; }
-        .container { max-width: 900px; margin: 0 auto; }
+        .container { max-width: 1100px; margin: 0 auto; }
         .toolbar { display: flex; gap: 12px; align-items: center; margin-bottom: 16px; flex-wrap: wrap; }
-        .toolbar select, .toolbar button { padding: 6px 12px; font-size: 14px; }
+        .toolbar select, .toolbar button, .toolbar input { padding: 6px 12px; font-size: 14px; }
         .card { background: #fff; border-radius: 8px; padding: 16px; box-shadow: 0 1px 3px rgba(0,0,0,.1); margin-bottom: 16px; }
-        .node { display: flex; gap: 12px; align-items: center; padding: 8px 0; border-bottom: 1px solid #eee; }
-        .node:last-child { border-bottom: none; }
-        .node-id { font-weight: 600; min-width: 100px; }
-        .node-kind { color: #666; min-width: 80px; }
-        .node-coords { color: #999; font-family: monospace; }
-        .actions { display: flex; gap: 8px; }
+        .node, .connection { display: flex; gap: 8px; align-items: center; padding: 6px 0; border-bottom: 1px solid #eee; flex-wrap: wrap; }
+        .node:last-child, .connection:last-child { border-bottom: none; }
+        .node input, .connection input, .connection select { padding: 4px 8px; font-size: 13px; }
+        .node input[type="number"] { width: 80px; }
+        .node input[type="text"], .connection input[type="text"] { width: 110px; }
         button { cursor: pointer; border: 1px solid #ccc; background: #fff; border-radius: 4px; padding: 6px 12px; }
         button:hover:not(:disabled) { background: #f0f0f0; }
         button:disabled { opacity: .5; cursor: not-allowed; }
@@ -28,6 +27,9 @@
         .toast.success { background: #16a34a; }
         .error-box { background: #fee2e2; color: #991b1b; padding: 12px; border-radius: 6px; margin-bottom: 16px; }
         .locked-by { color: #dc2626; font-weight: 600; }
+        .readonly { color: #999; font-size: 12px; }
+        h2 { margin: 0 0 12px 0; font-size: 18px; }
+        .section-title { font-weight: 600; margin: 12px 0 4px 0; color: #444; }
     </style>
 </head>
 <body>
@@ -44,14 +46,14 @@
         <button class="primary" @click="loadDocument" :disabled="loading">
             {{ loading ? 'Загрузка...' : 'Загрузить документ' }}
         </button>
-        <button v-if="doc" @click="exportDocument" :disabled="!doc">
-            Экспорт JSON
-        </button>
         <button v-if="doc" @click="acquireLock" :disabled="lockOwner === user">
             Взять блокировку
         </button>
         <button v-if="doc && lockOwner === user" class="danger" @click="releaseLock">
             Снять блокировку
+        </button>
+        <button v-if="doc" @click="exportDocument">
+            Экспорт JSON
         </button>
         <span class="status" v-if="doc">
                 Ревизия {{ revision }} · Блокировка:
@@ -64,19 +66,42 @@
 
     <!-- Документ -->
     <div v-if="doc" class="card">
-        <h3 style="margin-top:0">{{ doc.title }}</h3>
+        <h2>
+            <input v-model="doc.title" :disabled="!canEdit" placeholder="Название схемы" style="font-size:18px; padding:4px 8px; width: 400px;" />
+        </h2>
         <p style="margin:0 0 12px 0; color:#666; font-size:13px">
-            ID: {{ doc.document_id }} · Соединений: {{ doc.connections.length }}
+            ID: {{ doc.document_id }} · Узлов: {{ doc.nodes.length }} · Соединений: {{ doc.connections.length }}
         </p>
-        <div v-for="node in doc.nodes" :key="node.id" class="node">
-            <span class="node-id">{{ node.id }}</span>
-            <span class="node-kind">{{ node.kind }}</span>
-            <span class="node-coords">x={{ node.x.toFixed(1) }}, y={{ node.y.toFixed(1) }}</span>
-            <div class="actions" v-if="lockOwner === user">
-                <button @click="moveNode(node, -10)">←</button>
-                <button @click="moveNode(node, 10)">→</button>
-                <button class="primary" @click="saveDocument">Сохранить</button>
-            </div>
+
+        <!-- Узлы -->
+        <div class="section-title">Узлы</div>
+        <div v-for="(node, idx) in doc.nodes" :key="idx" class="node">
+            <input type="text" v-model="node.id" placeholder="id" :disabled="!canEdit" />
+            <input type="text" v-model="node.kind" placeholder="kind" :disabled="!canEdit" />
+            <input type="number" v-model.number="node.x" placeholder="x" :disabled="!canEdit" />
+            <input type="number" v-model.number="node.y" placeholder="y" :disabled="!canEdit" />
+            <button class="danger" @click="removeNode(idx)" :disabled="!canEdit">×</button>
+        </div>
+        <button @click="addNode" :disabled="!canEdit">Добавить узел</button>
+
+        <!-- Соединения -->
+        <div class="section-title" style="margin-top:16px;">Соединения</div>
+        <div v-for="(conn, idx) in doc.connections" :key="idx" class="connection">
+            <input type="text" v-model="conn.id" placeholder="id" :disabled="!canEdit" />
+            <select v-model="conn.from" :disabled="!canEdit">
+                <option v-for="n in doc.nodes" :key="n.id" :value="n.id">{{ n.id || '—' }}</option>
+            </select>
+            <span>→</span>
+            <select v-model="conn.to" :disabled="!canEdit">
+                <option v-for="n in doc.nodes" :key="n.id" :value="n.id">{{ n.id || '—' }}</option>
+            </select>
+            <button class="danger" @click="removeConnection(idx)" :disabled="!canEdit">×</button>
+        </div>
+        <button @click="addConnection" :disabled="!canEdit">Добавить соединение</button>
+
+        <div style="margin-top:16px;">
+            <button class="primary" @click="saveDocument" :disabled="!canEdit">Сохранить</button>
+            <span class="readonly" v-if="!canEdit"> (редактирование доступно только владельцу блокировки)</span>
         </div>
     </div>
 
@@ -91,8 +116,9 @@
 <script>
     const API = 'http://127.0.0.1:8080';
     const WS_URL = 'ws://127.0.0.1:8080/ws/events';
+    const DOC_ID = 'pump-station-01';
 
-    const { createApp, ref, onMounted, watch } = Vue;
+    const { createApp, ref, computed, onMounted } = Vue;
 
     createApp({
         setup() {
@@ -106,6 +132,8 @@
 
             let ws = null;
             let toastTimer = null;
+
+            const canEdit = computed(() => lockOwner.value === user.value);
 
             function showToast(text, kind = 'info') {
                 toast.value = { text, kind };
@@ -121,9 +149,8 @@
                 loading.value = true;
                 error.value = '';
                 try {
-                    const res = await fetch(`${API}/api/documents/pump-station-01`, { headers: headers() });
+                    const res = await fetch(`${API}/api/documents/${DOC_ID}`, { headers: headers() });
                     if (res.status === 404) {
-                        // Документа нет — создаём через POST.
                         await createDocument();
                         return;
                     }
@@ -141,7 +168,7 @@
             async function createDocument() {
                 const payload = {
                     format_version: 1,
-                    document_id: 'pump-station-01',
+                    document_id: DOC_ID,
                     title: 'Насосная станция',
                     nodes: [
                         { id: 'pump-1', kind: 'pump', x: 120, y: 80 },
@@ -162,35 +189,10 @@
                 revision.value = body.revision;
             }
 
-            async function exportDocument() {
-                if (!doc.value) return;
-                error.value = '';
-                try {
-                    const res = await fetch(`${API}/api/documents/${doc.value.document_id}/export`, {
-                        headers: headers(),
-                    });
-                    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-                    const rev = res.headers.get('x-revision');
-                    const blob = await res.blob();
-                    const url = URL.createObjectURL(blob);
-                    const a = document.createElement('a');
-                    a.href = url;
-                    a.download = `${doc.value.document_id}.json`;
-                    document.body.appendChild(a);
-                    a.click();
-                    a.remove();
-                    URL.revokeObjectURL(url);
-                    //showToast('JSON экспортирован', 'success');
-                    showToast(`JSON экспортирован (ревизия ${rev})`, 'success');
-                } catch (e) {
-                    error.value = `Ошибка экспорта: ${e.message}`;
-                }
-            }
-
             async function acquireLock() {
                 error.value = '';
                 try {
-                    const res = await fetch(`${API}/api/documents/pump-station-01/lock`, {
+                    const res = await fetch(`${API}/api/documents/${DOC_ID}/lock`, {
                         method: 'POST',
                         headers: headers(),
                     });
@@ -210,7 +212,7 @@
             async function releaseLock() {
                 error.value = '';
                 try {
-                    const res = await fetch(`${API}/api/documents/pump-station-01/lock`, {
+                    const res = await fetch(`${API}/api/documents/${DOC_ID}/lock`, {
                         method: 'DELETE',
                         headers: headers(),
                     });
@@ -222,8 +224,33 @@
                 }
             }
 
-            function moveNode(node, delta) {
-                node.x = node.x + delta;
+            function addNode() {
+                doc.value.nodes.push({
+                    id: `node-${Date.now()}`,
+                    kind: 'pump',
+                    x: 0,
+                    y: 0,
+                });
+            }
+
+            function removeNode(idx) {
+                const node = doc.value.nodes[idx];
+                doc.value.nodes.splice(idx, 1);
+                doc.value.connections = doc.value.connections.filter(
+                    c => c.from !== node.id && c.to !== node.id
+                );
+            }
+
+            function addConnection() {
+                doc.value.connections.push({
+                    id: `conn-${Date.now()}`,
+                    from: doc.value.nodes[0]?.id || '',
+                    to: doc.value.nodes[1]?.id || '',
+                });
+            }
+
+            function removeConnection(idx) {
+                doc.value.connections.splice(idx, 1);
             }
 
             async function saveDocument() {
@@ -234,12 +261,45 @@
                         headers: { 'content-type': 'application/json', ...headers() },
                         body: JSON.stringify(doc.value),
                     });
+                    if (res.status === 409) {
+                        const body = await res.json();
+                        showToast(`Конфликт блокировки: ${body.detail}`, 'error');
+                        return;
+                    }
+                    if (res.status === 422) {
+                        const body = await res.json();
+                        showToast(`Ошибка валидации: ${JSON.stringify(body.diagnostics)}`, 'error');
+                        return;
+                    }
                     if (!res.ok) throw new Error(`HTTP ${res.status}`);
                     const body = await res.json();
                     revision.value = body.revision;
                     showToast(`Сохранено (ревизия ${body.revision})`, 'success');
                 } catch (e) {
                     error.value = `Ошибка сохранения: ${e.message}`;
+                }
+            }
+
+            async function exportDocument() {
+                if (!doc.value) return;
+                error.value = '';
+                try {
+                    const res = await fetch(`${API}/api/documents/${DOC_ID}/export`, {
+                        headers: headers(),
+                    });
+                    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                    const blob = await res.blob();
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download = `${DOC_ID}.json`;
+                    document.body.appendChild(a);
+                    a.click();
+                    a.remove();
+                    URL.revokeObjectURL(url);
+                    showToast('JSON экспортирован', 'success');
+                } catch (e) {
+                    error.value = `Ошибка экспорта: ${e.message}`;
                 }
             }
 
@@ -258,6 +318,10 @@
                         } else if (data.type === 'saved') {
                             revision.value = data.revision;
                             showToast(`Сохранено (ревизия ${data.revision}) — ${data.owner}`, 'success');
+                            // Подтягиваем актуальную версию документа (для других клиентов).
+                            if (data.owner !== user.value) {
+                                loadDocument().catch(() => {});
+                            }
                         }
                     } catch (e) {
                         console.warn('WS parse error', e);
@@ -274,8 +338,10 @@
             });
 
             return {
-                user, doc, revision, lockOwner, loading, error, toast,
-                loadDocument, acquireLock, releaseLock, moveNode, saveDocument, exportDocument,
+                user, doc, revision, lockOwner, loading, error, toast, canEdit,
+                loadDocument, acquireLock, releaseLock,
+                addNode, removeNode, addConnection, removeConnection,
+                saveDocument, exportDocument,
             };
         },
     }).mount('#app');

@@ -32,9 +32,9 @@ pub fn configure(cfg: &mut web::ServiceConfig) {
             .route(
                 "/documents/{id}/elements/{element_id}/lock",
                 web::delete().to(release_element_lock),
-            )
-            .route("/ws/events", web::get().to(ws_events)),
-    );
+            ),
+    )
+    .route("/ws/events", web::get().to(ws_events));
 }
 
 /// Владелец из заголовка `x-user` (для демо). Позже — из JWT.
