@@ -23,6 +23,7 @@ impl FormatRegistry {
     pub fn with_defaults() -> Self {
         let mut reg = Self::new();
         reg.register(crate::format::json::AicadJsonFormat);
+        reg.register(crate::format::dxf::DxfFormat);
         reg
     }
 

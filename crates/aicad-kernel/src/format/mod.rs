@@ -1,4 +1,7 @@
+pub mod dxf;
+
 pub mod json;
+
 pub mod registry;
 
 pub use registry::FormatRegistry;

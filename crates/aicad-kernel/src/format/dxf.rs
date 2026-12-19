@@ -1,29 +1,149 @@
-// crates/aicad-kernel/src/format/dxf.rs
-use acadrust::{DxfReader, DxfWriter};
+use acadrust::{CadDocument, DxfReader, DxfWriter, EntityType};
+use aicad_protocol::format::{CadFormat, ParseError, SerializeError};
+use aicad_protocol::{Connection, Document, Node};
+use std::collections::HashMap;
+use std::io::Cursor;
 
+/// Формат DXF (ASCII/бинарный).
 pub struct DxfFormat;
 
 impl CadFormat for DxfFormat {
-    fn format_id(&self) -> &'static str { "dxf" }
+    fn format_id(&self) -> &'static str {
+        "dxf"
+    }
+
+    fn format_name(&self) -> &'static str {
+        "DXF (AutoCAD)"
+    }
 
     fn can_parse(&self, data: &[u8]) -> bool {
-        // Проверка по сигнатуре или расширению
-        data.starts_with(b"  0\r\nSECTION") || data.starts_with(b"  0\nSECTION")
+        data.starts_with(b"  0\r\nSECTION")
+            || data.starts_with(b"  0\nSECTION")
+            || data.starts_with(b"AutoCAD Binary DXF")
     }
 
-    fn parse(&self, data: &[u8]) -> Result<Document, FormatError> {
-        let reader = DxfReader::from_reader(Cursor::new(data))?;
-        let cad_doc = reader.read()?;
-        // Маппинг cad_doc → ваш Document (узлы, соединения)
-        // ...
+    fn parse(&self, data: &[u8]) -> Result<Document, ParseError> {
+        let cursor = Cursor::new(data.to_vec());
+        let cad = DxfReader::from_reader(cursor)
+            .map_err(|e| ParseError::InvalidData(e.to_string()))?
+            .read()
+            .map_err(|e| ParseError::InvalidData(e.to_string()))?;
+        Ok(cad_to_document(&cad))
     }
 
-    fn serialize(&self, doc: &Document) -> Result<Vec<u8>, FormatError> {
-        // Обратный маппинг Document → cad_doc
-        let mut cad_doc = CadDocument::new();
-        // ...
-        let mut buf = Vec::new();
-        DxfWriter::new(&cad_doc).write(&mut buf)?;
-        Ok(buf)
+    fn serialize(&self, doc: &Document) -> Result<Vec<u8>, SerializeError> {
+        let cad = document_to_cad(doc)?;
+        DxfWriter::new(&cad)
+            .write_to_vec()
+            .map_err(|e| SerializeError::Serialization(e.to_string()))
+    }
+}
+
+/// DXF → Document: `Insert` → `Node`, `Line` → `Connection` (по ближайшим `Insert`).
+fn cad_to_document(cad: &CadDocument) -> Document {
+    let mut nodes = Vec::new();
+    let mut connections = Vec::new();
+    let mut inserts: HashMap<String, (f64, f64)> = HashMap::new();
+
+    // 1. INSERT (блок) → Node.
+    for entity in cad.entities() {
+        if let EntityType::Insert(insert) = entity {
+            let id = format!("insert-{:?}", insert.common.handle);
+            let (x, y) = (insert.insert_point.x, insert.insert_point.y);
+            nodes.push(Node {
+                id: id.clone(),
+                kind: insert.block_name.clone(),
+                x,
+                y,
+            });
+            inserts.insert(id, (x, y));
+        }
+    }
+
+    // 2. LINE → Connection (по ближайшим INSERT).
+    for entity in cad.entities() {
+        if let EntityType::Line(line) = entity {
+            let from = nearest_insert(&inserts, line.start.x, line.start.y);
+            let to = nearest_insert(&inserts, line.end.x, line.end.y);
+            if let (Some(from), Some(to)) = (from, to) {
+                connections.push(Connection {
+                    id: format!("line-{:?}", line.common.handle),
+                    from,
+                    to,
+                });
+            }
+        }
+    }
+
+    Document {
+        format_version: 1,
+        document_id: "dxf-import".into(),
+        title: "Imported DXF".into(),
+        nodes,
+        connections,
+    }
+}
+
+/// Находит ближайший INSERT к точке (в пределах порога).
+fn nearest_insert(inserts: &HashMap<String, (f64, f64)>, x: f64, y: f64) -> Option<String> {
+    let threshold = 50.0;
+    inserts
+        .iter()
+        .map(|(id, (ix, iy))| (id.clone(), ((ix - x).powi(2) + (iy - y).powi(2)).sqrt()))
+        .filter(|(_, dist)| *dist <= threshold)
+        .min_by(|a, b| a.1.partial_cmp(&b.1).unwrap())
+        .map(|(id, _)| id)
+}
+
+/// Document → DXF: `Node` → `Insert`, `Connection` → `Line`.
+fn document_to_cad(doc: &Document) -> Result<CadDocument, SerializeError> {
+    let mut cad = CadDocument::new();
+    for node in &doc.nodes {
+        let insert = acadrust::entities::Insert::new(
+            &node.kind,
+            acadrust::types::Vector3::new(node.x, node.y, 0.0),
+        );
+        cad.add_entity(EntityType::Insert(insert))
+            .map_err(|e| SerializeError::Serialization(e.to_string()))?;
+    }
+    for conn in &doc.connections {
+        let from = doc.nodes.iter().find(|n| n.id == conn.from);
+        let to = doc.nodes.iter().find(|n| n.id == conn.to);
+        if let (Some(from), Some(to)) = (from, to) {
+            let line = acadrust::Line::from_coords(from.x, from.y, 0.0, to.x, to.y, 0.0);
+            cad.add_entity(EntityType::Line(line))
+                .map_err(|e| SerializeError::Serialization(e.to_string()))?;
+        }
+    }
+    Ok(cad)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use acadrust::entities::Insert;
+    use acadrust::types::Vector3;
+    use acadrust::{CadDocument, DxfWriter, EntityType, Line};
+
+    fn minimal_dxf() -> Vec<u8> {
+        let mut cad = CadDocument::new();
+        let insert = Insert::new("pump", Vector3::new(0.0, 0.0, 0.0));
+        cad.add_entity(EntityType::Insert(insert)).unwrap();
+        let line = Line::from_coords(0.0, 0.0, 0.0, 100.0, 0.0, 0.0);
+        cad.add_entity(EntityType::Line(line)).unwrap();
+        DxfWriter::new(&cad).write_to_vec().unwrap()
+    }
+
+    #[test]
+    fn can_parse_dxf_signature() {
+        let dxf = minimal_dxf();
+        assert!(DxfFormat.can_parse(&dxf));
+    }
+
+    #[test]
+    fn parse_minimal_dxf() {
+        let dxf = minimal_dxf();
+        let doc = DxfFormat.parse(&dxf).unwrap();
+        assert!(!doc.nodes.is_empty());
     }
 }

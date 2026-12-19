@@ -314,3 +314,43 @@ async fn e2e_octet_stream_uses_format_registry() {
     let body: serde_json::Value = test::read_body_json(resp).await;
     assert_eq!(body["document"]["title"], "Octet Stream");
 }
+
+use acadrust::entities::Insert;
+use acadrust::types::Vector3;
+use acadrust::{CadDocument, DxfWriter, EntityType, Line};
+
+fn minimal_dxf() -> Vec<u8> {
+    let mut cad = CadDocument::new();
+    let insert = Insert::new("pump", Vector3::new(0.0, 0.0, 0.0));
+    cad.add_entity(EntityType::Insert(insert)).unwrap();
+    let line = Line::from_coords(0.0, 0.0, 0.0, 100.0, 0.0, 0.0);
+    cad.add_entity(EntityType::Line(line)).unwrap();
+    DxfWriter::new(&cad).write_to_vec().unwrap()
+}
+
+#[actix_web::test]
+async fn e2e_dxf_upload_via_format_registry() {
+    let app = build_app().await;
+
+    let req = test::TestRequest::post()
+        .uri("/api/documents")
+        .insert_header(("content-type", "application/octet-stream"))
+        .insert_header(("x-user", "alice"))
+        .set_payload(minimal_dxf())
+        .to_request();
+    let resp = test::call_service(&app, req).await;
+    assert_eq!(resp.status(), 201);
+
+    let body: serde_json::Value = test::read_body_json(resp).await;
+    assert_eq!(body["revision"], 1);
+
+    // Проверяем, что документ сохранился (GET).
+    let id = body["document_id"].as_str().unwrap();
+    let req = test::TestRequest::get()
+        .uri(&format!("/api/documents/{id}"))
+        .to_request();
+    let resp = test::call_service(&app, req).await;
+    assert_eq!(resp.status(), 200);
+    let body: serde_json::Value = test::read_body_json(resp).await;
+    assert!(!body["document"]["nodes"].as_array().unwrap().is_empty());
+}
