@@ -40,7 +40,7 @@ impl CadFormat for DxfFormat {
 }
 
 /// DXF → Document: `Insert` → `Node`, `Line` → `Connection` (по ближайшим `Insert`).
-fn cad_to_document(cad: &CadDocument) -> Document {
+pub fn cad_to_document(cad: &CadDocument) -> Document {
     let mut nodes = Vec::new();
     let mut connections = Vec::new();
     let mut inserts: HashMap<String, (f64, f64)> = HashMap::new();
@@ -96,7 +96,7 @@ fn nearest_insert(inserts: &HashMap<String, (f64, f64)>, x: f64, y: f64) -> Opti
 }
 
 /// Document → DXF: `Node` → `Insert`, `Connection` → `Line`.
-fn document_to_cad(doc: &Document) -> Result<CadDocument, SerializeError> {
+pub fn document_to_cad(doc: &Document) -> Result<CadDocument, SerializeError> {
     let mut cad = CadDocument::new();
     for node in &doc.nodes {
         let insert = acadrust::entities::Insert::new(

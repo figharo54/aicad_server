@@ -354,3 +354,36 @@ async fn e2e_dxf_upload_via_format_registry() {
     let body: serde_json::Value = test::read_body_json(resp).await;
     assert!(!body["document"]["nodes"].as_array().unwrap().is_empty());
 }
+
+#[actix_web::test]
+async fn e2e_dwg_upload_via_format_registry() {
+    use acadrust::{CadDocument, DwgWriter, EntityType, Line};
+
+    let app = build_app().await;
+
+    // Генерируем минимальный DWG.
+    let mut cad = CadDocument::new();
+    let line = Line::from_coords(0.0, 0.0, 0.0, 100.0, 0.0, 0.0);
+    cad.add_entity(EntityType::Line(line)).unwrap();
+    let dwg = DwgWriter::write_to_vec(&cad).unwrap();
+
+    let req = test::TestRequest::post()
+        .uri("/api/documents")
+        .insert_header(("content-type", "application/octet-stream"))
+        .insert_header(("x-user", "alice"))
+        .set_payload(dwg)
+        .to_request();
+    let resp = test::call_service(&app, req).await;
+    assert_eq!(resp.status(), 201);
+
+    let body: serde_json::Value = test::read_body_json(resp).await;
+    assert_eq!(body["revision"], 1);
+
+    // GET — проверяем, что документ сохранился.
+    let id = body["document_id"].as_str().unwrap();
+    let req = test::TestRequest::get()
+        .uri(&format!("/api/documents/{id}"))
+        .to_request();
+    let resp = test::call_service(&app, req).await;
+    assert_eq!(resp.status(), 200);
+}

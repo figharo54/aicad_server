@@ -24,6 +24,7 @@ impl FormatRegistry {
         let mut reg = Self::new();
         reg.register(crate::format::json::AicadJsonFormat);
         reg.register(crate::format::dxf::DxfFormat);
+        reg.register(crate::format::dwg::DwgFormat);
         reg
     }
 
