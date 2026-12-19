@@ -387,3 +387,55 @@ async fn e2e_dwg_upload_via_format_registry() {
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 200);
 }
+
+#[actix_web::test]
+async fn e2e_export_in_all_formats() {
+    let app = build_app().await;
+
+    // Загружаем документ (JSON)
+    let doc = r#"{
+        "format_version": 1,
+        "document_id": "export-test",
+        "title": "Export",
+        "nodes": [{"id": "n1", "kind": "pump", "x": 0, "y": 0}],
+        "connections": []
+    }"#;
+    let req = test::TestRequest::post()
+        .uri("/api/documents")
+        .insert_header(("content-type", "application/json"))
+        .insert_header(("x-user", "alice"))
+        .set_payload(doc)
+        .to_request();
+    assert_eq!(test::call_service(&app, req).await.status(), 201);
+
+    // JSON
+    let req = test::TestRequest::get()
+        .uri("/api/documents/export-test/export?format=aicad-json")
+        .to_request();
+    let resp = test::call_service(&app, req).await;
+    assert_eq!(resp.status(), 200);
+    assert_eq!(resp.headers().get("x-revision").unwrap(), "1");
+
+    // DXF
+    let req = test::TestRequest::get()
+        .uri("/api/documents/export-test/export?format=dxf")
+        .to_request();
+    let resp = test::call_service(&app, req).await;
+    assert_eq!(resp.status(), 200);
+    let body = test::read_body(resp).await;
+    assert!(!body.is_empty());
+
+    // DWG
+    let req = test::TestRequest::get()
+        .uri("/api/documents/export-test/export?format=dwg")
+        .to_request();
+    let resp = test::call_service(&app, req).await;
+    assert_eq!(resp.status(), 200);
+
+    // Неизвестный формат → 400
+    let req = test::TestRequest::get()
+        .uri("/api/documents/export-test/export?format=unknown")
+        .to_request();
+    let resp = test::call_service(&app, req).await;
+    assert_eq!(resp.status(), 400);
+}

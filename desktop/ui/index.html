@@ -53,8 +53,13 @@
             Снять блокировку
         </button>
         <button v-if="doc" @click="exportDocument">
-            Экспорт JSON
+            Экспорт
         </button>
+        <select v-model="exportFormat" v-if="doc">
+            <option value="aicad-json">JSON</option>
+            <option value="dxf">DXF</option>
+            <option value="dwg">DWG</option>
+        </select>
         <span class="status" v-if="doc">
                 Ревизия {{ revision }} · Блокировка:
                 <span :class="{ 'locked-by': lockOwner }">{{ lockOwner || 'нет' }}</span>
@@ -129,6 +134,7 @@
             const loading = ref(false);
             const error = ref('');
             const toast = ref(null);
+            const exportFormat = ref('aicad-json');
 
             let ws = null;
             let toastTimer = null;
@@ -284,20 +290,22 @@
                 if (!doc.value) return;
                 error.value = '';
                 try {
-                    const res = await fetch(`${API}/api/documents/${DOC_ID}/export`, {
-                        headers: headers(),
-                    });
+                    const res = await fetch(
+                        `${API}/api/documents/${DOC_ID}/export?format=${exportFormat.value}`,
+                        { headers: headers() }
+                    );
                     if (!res.ok) throw new Error(`HTTP ${res.status}`);
                     const blob = await res.blob();
                     const url = URL.createObjectURL(blob);
                     const a = document.createElement('a');
+                    const ext = exportFormat.value === 'aicad-json' ? 'json' : exportFormat.value;
                     a.href = url;
-                    a.download = `${DOC_ID}.json`;
+                    a.download = `${DOC_ID}.${ext}`;
                     document.body.appendChild(a);
                     a.click();
                     a.remove();
                     URL.revokeObjectURL(url);
-                    showToast('JSON экспортирован', 'success');
+                    showToast(`Экспортировано (${exportFormat.value})`, 'success');
                 } catch (e) {
                     error.value = `Ошибка экспорта: ${e.message}`;
                 }
@@ -342,6 +350,7 @@
                 loadDocument, acquireLock, releaseLock,
                 addNode, removeNode, addConnection, removeConnection,
                 saveDocument, exportDocument,
+                exportFormat,
             };
         },
     }).mount('#app');

@@ -94,7 +94,7 @@ DATABASE_URL=postgres://aicad:aicad@localhost:5432/aicad \
 |--------|------------------------------------------------|------------------------------------------|
 | POST   | `/api/documents`                                 | Загрузить документ (JSON, DXF, DWG; формат определяется по `Content-Type` или сигнатуре)       |
 | GET    | `/api/documents/{id}`                            | Получить последнюю ревизию               |
-| GET    | `/api/documents/{id}/export`                     | Скачать канонический JSON (с X-Revision) |
+| GET    | `/api/documents/{id}/export?format=json\|dxf\|dwg` | Экспорт в выбранном формате (по умолчанию `aicad-json`) |
 | POST   | `/api/documents/{id}/lock`                       | Взять блокировку (TTL)                   |
 | DELETE | `/api/documents/{id}/lock`                       | Снять блокировку                         |
 | GET    | `/ws/events`                                     | WebSocket-канал событий                  |

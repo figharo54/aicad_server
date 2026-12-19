@@ -8,8 +8,14 @@ use aicad_protocol::{
     Diagnostic, Document, DocumentEvent, LoadResponse, StoreResponse, ValidationErrorBody,
 };
 use futures_util::StreamExt;
+use serde::Deserialize;
 use std::sync::Arc;
 use tokio::sync::broadcast;
+
+#[derive(Debug, Deserialize)]
+struct ExportQuery {
+    format: Option<String>,
+}
 
 pub struct AppState {
     pub kernel: Kernel,
@@ -136,17 +142,37 @@ async fn get_document(
 async fn export_document(
     state: web::Data<AppState>,
     path: web::Path<String>,
+    query: web::Query<ExportQuery>,
 ) -> actix_web::Result<impl Responder> {
     let id = path.into_inner();
+    let format_id = query.format.as_deref().unwrap_or("aicad-json");
+
     match state.kernel.load_document(&id).await {
-        Ok(Some((revision, doc))) => Ok(HttpResponse::Ok()
-            .content_type("application/json")
-            .insert_header((
-                "Content-Disposition",
-                format!("attachment; filename=\"{id}.json\""),
-            ))
-            .insert_header(("X-Revision", revision.to_string()))
-            .json(doc)),
+        Ok(Some((revision, doc))) => {
+            let format = state.formats.by_id(format_id).ok_or_else(|| {
+                actix_web::error::ErrorBadRequest(format!("unknown format: {format_id}"))
+            })?;
+
+            let bytes = format
+                .serialize(&doc)
+                .map_err(|e| actix_web::error::ErrorInternalServerError(e.to_string()))?;
+
+            let (content_type, extension) = match format_id {
+                "aicad-json" => ("application/json", "json"),
+                "dxf" => ("application/dxf", "dxf"),
+                "dwg" => ("application/acad", "dwg"),
+                _ => ("application/octet-stream", "bin"),
+            };
+
+            Ok(HttpResponse::Ok()
+                .content_type(content_type)
+                .insert_header((
+                    "Content-Disposition",
+                    format!("attachment; filename=\"{id}.{extension}\""),
+                ))
+                .insert_header(("X-Revision", revision.to_string()))
+                .body(bytes))
+        }
         Ok(None) => Ok(HttpResponse::NotFound().finish()),
         Err(e) => Err(actix_web::error::ErrorInternalServerError(e.to_string())),
     }
