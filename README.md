@@ -50,9 +50,10 @@ Vue (Tauri или браузер) ──HTTP──► Actix (aicad-server)
   потенциальное промежуточное представление для CAD-примитивов. `CadFormat` —
   это порт, а `AicadJsonFormat`, `DxfFormat`, `DwgFormat` — адаптеры. Это
   позволяет работать с разными форматами через одну модель и один UI.
-- **DXF-адаптер реализован** через `acadrust`: `Insert` (блок) → `Node`,
-    `Line` → `Connection` (по ближайшим `Insert`). Поддерживается чтение и запись.
-    E2E-тест: `POST /api/documents` с `application/octet-stream` (DXF) → 201.
+-  **`DxfFormat` и `DwgFormat` реализованы** через `acadrust`. `parse` (DXF/DWG →
+   `Document`) и `serialize` (`Document` → DXF/DWG). Маппинг: `Insert` → `Node`,
+   `Line` → `Connection`. DWG/DXF — форматы импорта/экспорта; редактирование —
+   только `Document` (JSON).
 
 
 ## Быстрый старт (in-memory)
@@ -91,14 +92,14 @@ DATABASE_URL=postgres://aicad:aicad@localhost:5432/aicad \
 
 | Метод  | Путь                                           | Описание                                 |
 |--------|------------------------------------------------|------------------------------------------|
-| POST   | /api/documents                                 | Загрузить документ (новая ревизия)       |
-| GET    | /api/documents/{id}                            | Получить последнюю ревизию               |
-| GET    | /api/documents/{id}/export                     | Скачать канонический JSON (с X-Revision) |
-| POST   | /api/documents/{id}/lock                       | Взять блокировку (TTL)                   |
-| DELETE | /api/documents/{id}/lock                       | Снять блокировку                         |
-| GET    | /ws/events                                     | WebSocket-канал событий                  |
-| POST   | /api/documents/{id}/elements/{element_id}/lock | Взять блокировку элемента                |
-| DELETE | /api/documents/{id}/elements/{element_id}/lock | Снять блокировку элемента                |
+| POST   | `/api/documents`                                 | Загрузить документ (JSON, DXF, DWG; формат определяется по `Content-Type` или сигнатуре)       |
+| GET    | `/api/documents/{id}`                            | Получить последнюю ревизию               |
+| GET    | `/api/documents/{id}/export`                     | Скачать канонический JSON (с X-Revision) |
+| POST   | `/api/documents/{id}/lock`                       | Взять блокировку (TTL)                   |
+| DELETE | `/api/documents/{id}/lock`                       | Снять блокировку                         |
+| GET    | `/ws/events`                                     | WebSocket-канал событий                  |
+| POST   | `/api/documents/{id}/elements/{element_id}/lock` | Взять блокировку элемента                |
+| DELETE | `/api/documents/{id}/elements/{element_id}/lock` | Снять блокировку элемента                |
 
 Заголовок `x-user: alice` имитирует авторизацию.
 
@@ -161,8 +162,8 @@ let (doc, format_id) = registry.detect_and_parse(&bytes)?;
 |  Формат                        | `format_id`       |Роль   | Статус                  |
 | ------------------------------ | --------------- | --------- | -------------- |
 | AICAD JSON (ЕСКД / ГОСТ Э3)    | `aicad-json`	  | Редактирование (IR) |Реализован               |
-| DXF (AutoCAD)                  | `dxf`	          | Импорт/экспорт  |Реализован (через `acadrust`)|
-| DWG (AutoCAD)                  | `dwg`          | Импорт/экспорт  |В планах (через `acadrust`)|
+| DXF (AutoCAD)                  | `dxf`	         |Импорт/экспорт  |Реализован (через `acadrust`)|
+| DWG (AutoCAD)                  | `dwg`            |Импорт/экспорт  |Реализован (через `acadrust`)|
 
 ### Роли форматов: импорт/экспорт vs редактирование
 
@@ -298,13 +299,11 @@ http://localhost:5173 в двух окнах.
 
 ## Направления развития
 
-- **Форматы DWG/DXF.** Сейчас — канонический JSON. В планах — трейт
-  `CadFormat` с `parse`/`serialize`; для DXF реализован на `acadrust`.
 - **Редактирование JSON в UI (Vue/Tauri).** `Document` — канонический IR;
     редактирование схемы (узлы, соединения) в Vue с синхронизацией через
     WebSocket. DWG/DXF — только импорт/экспорт.
-- **DWG-адаптер.** `DwgFormat` через `acadrust::DwgReader`/`DwgWriter`
-  (сигнатуры `AC1009`…`AC1032`). Импорт/экспорт, не редактирование.
+-  **Экспорт с выбором формата.** `GET /api/documents/{id}/export?format=dxf|dwg`
+   через `FormatRegistry::by_id`.
 - **Авторизация.** Сейчас — заголовок `x-user` (заглушка). В планах —
   JWT/cookie; `extract_owner` — единственное место, где определяется владелец.
 - **Масштабирование.** При 10+ пользователях: блокировки изолируют
