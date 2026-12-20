@@ -140,6 +140,18 @@
             let toastTimer = null;
 
             const canEdit = computed(() => lockOwner.value === user.value);
+            const token = ref(null);
+
+            async function login() {
+                const res = await fetch(`${API}/api/auth/login`, {
+                    method: 'POST',
+                    headers: { 'content-type': 'application/json' },
+                    body: JSON.stringify({ user: user.value }),
+                });
+                if (!res.ok) throw new Error(`login failed: ${res.status}`);
+                const body = await res.json();
+                token.value = body.token;
+            }
 
             function showToast(text, kind = 'info') {
                 toast.value = { text, kind };
@@ -148,9 +160,11 @@
             }
 
             function headers() {
-                return { 'x-user': user.value };
+                const h = { 'content-type': 'application/json' };
+                if (token.value) h['authorization'] = `Bearer ${token.value}`;
+                return h;
             }
-
+            
             async function loadDocument() {
                 loading.value = true;
                 error.value = '';

@@ -1,8 +1,10 @@
+pub mod auth;
+
 use actix_cors::Cors;
 use actix_web::{App, HttpResponse, HttpServer, Responder, web};
 use actix_ws::Message;
+use actix_ws::handle;
 use aicad_kernel::format::FormatRegistry;
-use aicad_kernel::lock::LockOwner;
 use aicad_kernel::{DocumentStore, Kernel, KernelError};
 use aicad_protocol::{
     Diagnostic, Document, DocumentEvent, LoadResponse, StoreResponse, ValidationErrorBody,
@@ -26,6 +28,7 @@ pub struct AppState {
 pub fn configure(cfg: &mut web::ServiceConfig) {
     cfg.service(
         web::scope("/api")
+            .route("/auth/login", web::post().to(auth::login))
             .route("/documents", web::post().to(post_document))
             .route("/documents/{id}", web::get().to(get_document))
             .route("/documents/{id}/export", web::get().to(export_document))
@@ -43,22 +46,13 @@ pub fn configure(cfg: &mut web::ServiceConfig) {
     .route("/ws/events", web::get().to(ws_events));
 }
 
-/// Владелец из заголовка `x-user` (для демо). Позже — из JWT.
-fn extract_owner(req: &actix_web::HttpRequest) -> LockOwner {
-    let name = req
-        .headers()
-        .get("x-user")
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("alice");
-    LockOwner(name.to_string())
-}
-
 async fn post_document(
     state: web::Data<AppState>,
     body: web::Bytes,
     req: actix_web::HttpRequest,
 ) -> actix_web::Result<impl Responder> {
-    let owner = extract_owner(&req);
+    let owner = auth::extract_owner(&req)
+        .ok_or_else(|| actix_web::error::ErrorUnauthorized("missing or invalid token"))?;
 
     let content_type = req
         .headers()
@@ -184,7 +178,8 @@ async fn acquire_lock(
     req: actix_web::HttpRequest,
 ) -> actix_web::Result<impl Responder> {
     let id = path.into_inner();
-    let owner = extract_owner(&req);
+    let owner = auth::extract_owner(&req)
+        .ok_or_else(|| actix_web::error::ErrorUnauthorized("missing or invalid token"))?;
     match state.kernel.acquire_lock(&id, owner.clone()).await {
         Ok(()) => {
             let _ = state.events.send(DocumentEvent::Locked {
@@ -207,7 +202,8 @@ async fn acquire_element_lock(
     req: actix_web::HttpRequest,
 ) -> actix_web::Result<impl Responder> {
     let (doc_id, element_id) = path.into_inner();
-    let owner = extract_owner(&req);
+    let owner = auth::extract_owner(&req)
+        .ok_or_else(|| actix_web::error::ErrorUnauthorized("missing or invalid token"))?;
     match state
         .kernel
         .acquire_element_lock(&doc_id, &element_id, owner.clone())
@@ -235,7 +231,8 @@ async fn release_element_lock(
     req: actix_web::HttpRequest,
 ) -> actix_web::Result<impl Responder> {
     let (doc_id, element_id) = path.into_inner();
-    let owner = extract_owner(&req);
+    let owner = auth::extract_owner(&req)
+        .ok_or_else(|| actix_web::error::ErrorUnauthorized("missing or invalid token"))?;
     match state
         .kernel
         .release_element_lock(&doc_id, &element_id, owner.clone())
@@ -263,7 +260,8 @@ async fn release_lock(
     req: actix_web::HttpRequest,
 ) -> actix_web::Result<impl Responder> {
     let id = path.into_inner();
-    let owner = extract_owner(&req);
+    let owner = auth::extract_owner(&req)
+        .ok_or_else(|| actix_web::error::ErrorUnauthorized("missing or invalid token"))?;
     match state.kernel.release_lock(&id, owner.clone()).await {
         Ok(()) => {
             let _ = state.events.send(DocumentEvent::Unlocked {
@@ -285,8 +283,8 @@ async fn ws_events(
     req: actix_web::HttpRequest,
     body: web::Payload,
     state: web::Data<AppState>,
-) -> actix_web::Result<actix_web::HttpResponse> {
-    let (res, mut session, mut stream) = actix_ws::handle(&req, body)?;
+) -> actix_web::Result<impl Responder> {
+    let (res, mut session, mut stream) = handle(&req, body)?;
     let mut rx = state.events.subscribe();
 
     actix_web::rt::spawn(async move {
