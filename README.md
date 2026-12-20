@@ -100,27 +100,58 @@ DATABASE_URL=postgres://aicad:aicad@localhost:5432/aicad \
 | GET    | `/ws/events`                                     | WebSocket-канал событий                  |
 | POST   | `/api/documents/{id}/elements/{element_id}/lock` | Взять блокировку элемента                |
 | DELETE | `/api/documents/{id}/elements/{element_id}/lock` | Снять блокировку элемента                |
+| POST   | `/api/auth/login`               | Логин: `{ "user": "alice" }` → `{ "token": "...", "user": "alice" }` |
 
-Заголовок `x-user: alice` имитирует авторизацию.
+## Авторизация (JWT)
 
-Пример:
-```text
-curl -X POST http://127.0.0.1:8080/api/documents \
+Все запросы к `/api/*` (кроме `POST /api/auth/login`) требуют заголовок
+`Authorization: Bearer <token>`. Токен выдаёт `POST /api/auth/login`.
+
+### Логин
+
+```bash
+curl -X POST http://127.0.0.1:8080/api/auth/login \
   -H "content-type: application/json" \
-  -H "x-user: alice" \
-  -d '{
-    "format_version": 1,
-    "document_id": "pump-station-01",
-    "title": "Насосная станция",
-    "nodes": [
-      {"id": "pump-1", "kind": "pump", "x": 120, "y": 80},
-      {"id": "tank-1", "kind": "tank", "x": 320, "y": 80}
-    ],
-    "connections": [
-      {"id": "pipe-1", "from": "pump-1", "to": "tank-1"}
-    ]
-  }'
+  -d '{"user":"alice"}'
 ```
+  
+Ответ:
+```
+{"token":"eyJ0eXAiOiJKV1Qi...","user":"alice"}
+```
+## Использование токена
+```
+TOKEN=$(curl -s -X POST http://127.0.0.1:8080/api/auth/login \
+-H "content-type: application/json" \
+-d '{"user":"alice"}' | jq -r .token)
+```
+```
+curl -X POST http://127.0.0.1:8080/api/documents \
+-H "content-type: application/json" \
+-H "Authorization: Bearer $TOKEN" \
+-d '{"format_version":1,"document_id":"pump-station-01","title":"Насосная станция","nodes":[],"connections":[]}'
+```
+## JWT_SECRET
+
+Секрет для подписи токенов задаётся переменной окружения `JWT_SECRET`
+(по умолчанию — `dev-secret-change-me` для локальной разработки):
+```
+JWT_SECRET=$(openssl rand -base64 32) cargo run -p aicad-server
+```  
+В продакшене обязательно задайте свой `JWT_SECRET` (не используйте
+значение по умолчанию).
+
+## Как это работает
+- POST /api/auth/login — выдаёт JWT (sub = имя пользователя, exp = +1 час).
+
+- extract_owner (в auth.rs) читает Authorization: Bearer <token>,
+проверяет подпись и срок, возвращает LockOwner(sub).
+
+- Без токена/с невалидным токеном — 401 Unauthorized.
+
+- Владелец (LockOwner) используется для блокировок (acquire/release,
+acquire_element/release_element) и проверки прав при сохранении.
+
 ## Блокировки: два уровня
 
 AICAD поддерживает два уровня блокировок:
@@ -283,6 +314,7 @@ http://localhost:5173 в двух окнах.
 │   ├── aicad-kernel/         # валидация, ревизии, блокировки
 │   └── aicad-server/         # Actix Web + WebSocket + Tauri
 │       ├── src/lib.rs        # configure, AppState, handlers
+│       ├── src/auth.rs       # JWT: login, verify, extract_owner
 │       ├── src/main.rs       # запуск (in-memory / PostgreSQL)
 │       └── tests/e2e.rs      # сквозные тесты
 └── desktop/
@@ -292,7 +324,8 @@ http://localhost:5173 в двух окнах.
 
 ## Ограничения
 
-- Авторизация через x-user — заглушка для демо. В финальной версии — JWT.
+- Авторизация — JWT (`/api/auth/login`), секрет — `JWT_SECRET` (по умолчанию
+  dev-значение). В продакшене — задать свой секрет.
 - In-memory store теряет данные при перезапуске.
 - Блокировки на уровне документа/элемента.
 - DWG/DXF не поддерживаются; задел — трейт CadFormat (в планах).
@@ -304,8 +337,6 @@ http://localhost:5173 в двух окнах.
     WebSocket. DWG/DXF — только импорт/экспорт.
 -  **Экспорт с выбором формата.** `GET /api/documents/{id}/export?format=dxf|dwg`
    через `FormatRegistry::by_id`.
-- **Авторизация.** Сейчас — заголовок `x-user` (заглушка). В планах —
-  JWT/cookie; `extract_owner` — единственное место, где определяется владелец.
 - **Масштабирование.** При 10+ пользователях: блокировки изолируют
   редактирование, ревизии версионируются, WebSocket через `broadcast`
   масштабируется линейно. Для продакшена — PostgreSQL с
