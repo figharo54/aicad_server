@@ -73,6 +73,43 @@ pub fn cad_to_document(cad: &CadDocument) -> Document {
                 });
             }
         }
+        if let EntityType::LwPolyline(poly) = entity {
+            if let (Some(first), Some(last)) = (poly.vertices.first(), poly.vertices.last()) {
+                let from = nearest_insert(&inserts, first.location.x, first.location.y);
+                let to = nearest_insert(&inserts, last.location.x, last.location.y);
+                if let (Some(from), Some(to)) = (from, to) {
+                    connections.push(Connection {
+                        id: format!("lwpoly-{:?}", poly.common.handle),
+                        from,
+                        to,
+                    });
+                }
+            }
+        }
+        if let EntityType::Circle(c) = entity {
+            nodes.push(Node {
+                id: format!("circle-{:?}", c.common.handle),
+                kind: "circle".into(),
+                x: c.center.x,
+                y: c.center.y,
+            });
+        }
+        if let EntityType::Arc(a) = entity {
+            nodes.push(Node {
+                id: format!("arc-{:?}", a.common.handle),
+                kind: "arc".into(),
+                x: a.center.x,
+                y: a.center.y,
+            });
+        }
+        if let EntityType::Text(t) = entity {
+            nodes.push(Node {
+                id: format!("text-{:?}", t.common.handle),
+                kind: format!("text:{}", t.value),
+                x: t.insertion_point.x,
+                y: t.insertion_point.y,
+            });
+        }
     }
 
     Document {
@@ -123,7 +160,7 @@ mod tests {
     use super::*;
     use acadrust::entities::Insert;
     use acadrust::types::Vector3;
-    use acadrust::{CadDocument, DxfWriter, EntityType, Line};
+    use acadrust::{Arc, CadDocument, Circle, DxfWriter, EntityType, Line};
 
     fn minimal_dxf() -> Vec<u8> {
         let mut cad = CadDocument::new();
@@ -145,5 +182,16 @@ mod tests {
         let dxf = minimal_dxf();
         let doc = DxfFormat.parse(&dxf).unwrap();
         assert!(!doc.nodes.is_empty());
+    }
+
+    #[test]
+    fn parse_dxf_with_arc_circle_text() {
+        let mut cad = CadDocument::new();
+        cad.add_entity(EntityType::Arc(Arc::from_coords(0.0, 0.0, 0.0, 10.0, 0.0, 1.0))).unwrap();
+        cad.add_entity(EntityType::Circle(Circle::new())).unwrap();
+        let dxf = DxfWriter::new(&cad).write_to_vec().unwrap();
+        let doc = DxfFormat.parse(&dxf).unwrap();
+        assert!(doc.nodes.iter().any(|n| n.kind == "arc"));
+        assert!(doc.nodes.iter().any(|n| n.kind == "circle"));
     }
 }
