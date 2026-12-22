@@ -91,7 +91,7 @@ async fn pg_element_locks_allow_parallel_edits() {
         .store_document(&sample_doc(doc_id, 0.0, 100.0), alice.clone())
         .await
         .expect("alice store 1");
-    assert_eq!(rev, 1);
+    assert_eq!(rev.revision, 1);
 
     // 2. Алиса блокирует pump-1, Боб блокирует tank-1
     kernel
@@ -122,14 +122,14 @@ async fn pg_element_locks_allow_parallel_edits() {
         .store_document(&sample_doc(doc_id, 10.0, 100.0), alice.clone())
         .await
         .expect("alice store 2");
-    assert_eq!(rev, 2);
+    assert_eq!(rev.revision, 2);
 
     // 5. Боб меняет tank-1 (100 → 110), сохраняет
     let rev = kernel
         .store_document(&sample_doc(doc_id, 10.0, 110.0), bob.clone())
         .await
         .expect("bob store 3");
-    assert_eq!(rev, 3);
+    assert_eq!(rev.revision, 3);
 
     // 6. Боб пытается изменить pump-1 (занят Алисой) → 409/NotOwner
     let err = kernel
@@ -204,7 +204,7 @@ async fn pg_document_lock_blocks_others() {
         .store_document(&sample_doc(doc_id, 5.0, 100.0), alice.clone())
         .await
         .expect("alice store 2");
-    assert_eq!(rev, 2);
+    assert_eq!(rev.revision, 2);
 
     cleanup(&pool, doc_id).await;
 }
