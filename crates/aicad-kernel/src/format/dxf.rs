@@ -73,17 +73,17 @@ pub fn cad_to_document(cad: &CadDocument) -> Document {
                 });
             }
         }
-        if let EntityType::LwPolyline(poly) = entity {
-            if let (Some(first), Some(last)) = (poly.vertices.first(), poly.vertices.last()) {
-                let from = nearest_insert(&inserts, first.location.x, first.location.y);
-                let to = nearest_insert(&inserts, last.location.x, last.location.y);
-                if let (Some(from), Some(to)) = (from, to) {
-                    connections.push(Connection {
-                        id: format!("lwpoly-{:?}", poly.common.handle),
-                        from,
-                        to,
-                    });
-                }
+        if let EntityType::LwPolyline(poly) = entity
+            && let (Some(first), Some(last)) = (poly.vertices.first(), poly.vertices.last())
+        {
+            let from = nearest_insert(&inserts, first.location.x, first.location.y);
+            let to = nearest_insert(&inserts, last.location.x, last.location.y);
+            if let (Some(from), Some(to)) = (from, to) {
+                connections.push(Connection {
+                    id: format!("lwpoly-{:?}", poly.common.handle),
+                    from,
+                    to,
+                });
             }
         }
         if let EntityType::Circle(c) = entity {
@@ -187,7 +187,10 @@ mod tests {
     #[test]
     fn parse_dxf_with_arc_circle_text() {
         let mut cad = CadDocument::new();
-        cad.add_entity(EntityType::Arc(Arc::from_coords(0.0, 0.0, 0.0, 10.0, 0.0, 1.0))).unwrap();
+        cad.add_entity(EntityType::Arc(Arc::from_coords(
+            0.0, 0.0, 0.0, 10.0, 0.0, 1.0,
+        )))
+        .unwrap();
         cad.add_entity(EntityType::Circle(Circle::new())).unwrap();
         let dxf = DxfWriter::new(&cad).write_to_vec().unwrap();
         let doc = DxfFormat.parse(&dxf).unwrap();

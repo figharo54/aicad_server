@@ -263,10 +263,6 @@ name = "aicad-graph"
 version = "0.1.0"
 dependencies = [
  "aicad-protocol",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "uuid",
 ]
 
 [[package]]

@@ -474,3 +474,14 @@ async fn e2e_delta_event_sent_on_save() {
         other => panic!("unexpected event: {other:?}"),
     }
 }
+
+#[actix_web::test]
+async fn e2e_health_returns_ok() {
+    let app = build_app().await;
+
+    let req = test::TestRequest::get().uri("/health").to_request();
+    let resp = test::call_service(&app, req).await;
+    assert_eq!(resp.status(), 200);
+    let body = test::read_body(resp).await;
+    assert_eq!(body, "ok");
+}
