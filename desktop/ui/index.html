@@ -479,12 +479,11 @@
                         } else if (data.type === 'unlocked') {
                             lockOwner.value = null;
                             showToast(`Документ разблокирован: ${data.owner}`, 'info');
-                        } else if (data.type === 'saved') {
+                        } else if (data.type === 'saved' || data.type === 'delta') {
                             revision.value = data.revision;
                             showToast(`Сохранено (ревизия ${data.revision}) — ${data.owner}`, 'success');
-                            if (data.owner !== user.value) {
-                                loadDocument().catch(() => {});
-                            }
+                            // Подтягиваем актуальную версию всегда (или если owner !== user).
+                            loadDocument().catch(() => {});
                         } else if (data.type === 'element_locked') {
                             elementLocks.value[data.element_id] = data.owner;
                             showToast(`Элемент ${data.element_id} заблокирован: ${data.owner}`, 'info');
@@ -513,6 +512,7 @@
             onMounted(async () => {
                 connectWs();
                 await login();
+                await loadDocument();
             });
 
             return {
