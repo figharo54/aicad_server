@@ -23,6 +23,21 @@ Vue (Tauri или браузер) ──►WebSocket──HTTP──► Actix (a
                                       ▼
                            InMemoryStore / PgDocumentStore
  ```                     
+```mermaid
+graph TD
+    UI["Vue / Tauri (браузер)"] -->|HTTP: REST API| SERVER["aicad-server (Actix Web)"]
+    UI <-->|WebSocket: /ws/events| SERVER
+    SERVER --> KERNEL["aicad-kernel (валидация, блокировки, ревизии)"]
+    KERNEL --> GRAPH["aicad-graph (проверка графа)"]
+    KERNEL --> PROTOCOL["aicad-protocol (модели: Document, Event)"]
+    KERNEL --> STORE["InMemoryStore / PgDocumentStore"]
+    KERNEL --> LOCKS["InMemoryLockManager / PgLockManager"]
+    SERVER --> FORMAT["FormatRegistry (aicad-json, dxf, dwg)"]
+    FORMAT --> ACADRUST["acadrust (DXF/DWG)"]
+    STORE --> PG["PostgreSQL (jsonb, advisory lock)"]
+    SERVER --> JWT["JWT auth (/api/auth/login)"]
+```
+
 Ключевые решения:
 
 - **Kernel работает с `dyn DocumentStore` и `dyn LockManager`.** Валидация
@@ -191,6 +206,17 @@ AICAD поддерживает два уровня блокировок:
 | Элемент | `LockManager::acquire_element` | `POST /api/documents/{id}/elements/{element_id}/lock` | Независимая: разные элементы можно редактировать параллельно |
 
 Снятие — соответствующими `DELETE`-эндпоинтами.
+```mermaid
+graph TD
+    REQ["POST /api/documents"] --> VAL["Валидация графа"]
+    VAL --> DOCLOCK{"Документ заблокирован другим?"}
+    DOCLOCK -->|да| E409["409 Conflict"]
+    DOCLOCK -->|нет| DIFF["changed_elements (сравнение с prev)"]
+    DIFF --> ELLOCK{"Изменённые элементы заблокированы другим?"}
+    ELLOCK -->|да| E409
+    ELLOCK -->|нет| SAVE["store (новая ревизия)"]
+    SAVE --> EVENT["Event::Delta (changed)"]
+```
 
 ## Форматы и IR (intermediate representation)
 
@@ -209,6 +235,13 @@ pub trait CadFormat: Send + Sync {
     fn supports_write(&self) -> bool;
     fn serialize(&self, doc: &Document) -> Result<Vec<u8>, SerializeError>;
 }
+```
+```mermaid
+graph LR
+    JSON["AICAD JSON (IR)"] <-->|AicadJsonFormat| DOC["Document"]
+    DXF["DXF (AutoCAD)"] <-->|DxfFormat| DOC
+    DWG["DWG (AutoCAD)"] <-->|DwgFormat| DOC
+    DOC --> STORE["DocumentStore (ревизии)"]
 ```
 ## Реестр форматов
 FormatRegistry (в aicad-kernel::format) хранит зарегистрированные форматы и
