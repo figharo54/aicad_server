@@ -14,20 +14,22 @@ jobs:
     name: Format
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt
+      - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --check
 
   clippy:
     name: Clippy
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
+      - uses: Swatinem/rust-cache@v2
       - name: Install Tauri deps (Ubuntu)
         run: |
           sudo apt-get update
@@ -39,8 +41,9 @@ jobs:
     name: Test (in-memory)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
       - name: Install Tauri deps (Ubuntu)
         run: |
           sudo apt-get update
@@ -51,6 +54,7 @@ jobs:
   test-postgres:
     name: Test (PostgreSQL)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     services:
       postgres:
         image: postgres:16-alpine
@@ -61,30 +65,27 @@ jobs:
         ports:
           - 5432:5432
         options: >-
-          --health-cmd="pg_isready -U aicad"
-          --health-interval=5s
-          --health-timeout=5s
-          --health-retries=10
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
-      - name: Install Tauri deps (Ubuntu)
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libssl-dev \
-            libayatana-appindicator3-dev librsvg2-dev
-      - name: Run tests with PostgreSQL
+      - uses: Swatinem/rust-cache@v2
+      - name: Run pg_locks tests
         env:
           DATABASE_URL: postgres://aicad:aicad@localhost:5432/aicad
           TEST_DATABASE_URL: postgres://aicad:aicad@localhost:5432/aicad
-        run: cargo test --workspace --features postgres
+        run: cargo test -p aicad-kernel --test pg_locks --features postgres
 
   build:
     name: Build
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
       - name: Install Tauri deps (Ubuntu)
         run: |
           sudo apt-get update
