@@ -43,7 +43,8 @@ pub fn configure(cfg: &mut web::ServiceConfig) {
                 web::delete().to(release_element_lock),
             ),
     )
-    .route("/ws/events", web::get().to(ws_events));
+    .route("/ws/events", web::get().to(ws_events))
+    .route("/health", web::get().to(health));
 }
 
 async fn post_document(
@@ -75,15 +76,16 @@ async fn post_document(
 
     // 2. Валидация, блокировки, сохранение — как раньше.
     match state.kernel.store_document(&doc, owner.clone()).await {
-        Ok(rev) => {
-            let _ = state.events.send(DocumentEvent::Saved {
+        Ok(result) => {
+            let _ = state.events.send(DocumentEvent::Delta {
                 document_id: doc.document_id.clone(),
-                revision: rev,
+                revision: result.revision,
                 owner: owner.0.clone(),
+                changed: result.changed.clone(),
             });
             Ok(HttpResponse::Created().json(StoreResponse {
                 document_id: doc.document_id.clone(),
-                revision: rev,
+                revision: result.revision,
                 status: "stored",
             }))
         }
@@ -119,10 +121,12 @@ async fn get_document(
 ) -> actix_web::Result<impl Responder> {
     let id = path.into_inner();
     match state.kernel.load_document(&id).await {
-        Ok(Some((rev, doc))) => Ok(HttpResponse::Ok().json(LoadResponse {
-            revision: rev,
-            document: doc,
-        })),
+        Ok(Some((rev, doc))) => Ok(HttpResponse::Ok()
+            .content_type("application/json; charset=utf-8")
+            .json(LoadResponse {
+                revision: rev,
+                document: doc,
+            })),
         Ok(None) => Ok(HttpResponse::NotFound().finish()),
         Err(KernelError::Storage(e)) => {
             Err(actix_web::error::ErrorInternalServerError(e.to_string()))
@@ -337,4 +341,8 @@ pub async fn run_server(
     .bind(bind)?
     .run()
     .await
+}
+
+async fn health() -> impl Responder {
+    HttpResponse::Ok().body("ok")
 }

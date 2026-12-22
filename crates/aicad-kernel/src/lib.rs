@@ -121,7 +121,7 @@ impl Kernel {
         &self,
         doc: &Document,
         owner: LockOwner,
-    ) -> Result<i64, KernelError> {
+    ) -> Result<StoreResult, KernelError> {
         // 1. Валидация графа
         let diags = check_connections(doc);
         if !diags.is_empty() {
@@ -171,7 +171,10 @@ impl Kernel {
                 .renew(&doc.document_id, owner, self.default_ttl)
                 .await?;
         }
-        Ok(rev)
+        Ok(StoreResult {
+            revision: rev,
+            changed: changed.into_iter().collect(),
+        })
     }
 
     pub async fn acquire_element_lock(
@@ -197,6 +200,12 @@ impl Kernel {
             .await?;
         Ok(())
     }
+}
+
+#[derive(Debug)]
+pub struct StoreResult {
+    pub revision: i64,
+    pub changed: Vec<String>,
 }
 fn changed_elements(prev: Option<&Document>, next: &Document) -> HashSet<String> {
     let prev_nodes: HashSet<&str> = prev

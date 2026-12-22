@@ -79,4 +79,11 @@ pub enum DocumentEvent {
         element_id: String,
         owner: String,
     },
+    Delta {
+        document_id: String,
+        revision: i64,
+        owner: String,
+        /// Изменённые элементы (id узлов/соединений) — минимальная дельта.
+        changed: Vec<String>,
+    },
 }
