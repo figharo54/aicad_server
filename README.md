@@ -15,7 +15,7 @@ Cargo workspace из четырёх крейтов:
 - **aicad-server** — Actix Web: REST API, WebSocket, адаптеры (in-memory / PostgreSQL).
 
 ```text
-Vue (Tauri или браузер) ──HTTP──► Actix (aicad-server)
+Vue (Tauri или браузер) ──►WebSocket──HTTP──► Actix (aicad-server)
                                       │
                                       ▼
                            aicad-kernel (валидация + блокировки)
@@ -38,7 +38,7 @@ Vue (Tauri или браузер) ──HTTP──► Actix (aicad-server)
   узлы одной схемы. TTL защищает от «вечных» блокировок: если клиент закрыл
   вкладку или упала сеть, блокировка истекает автоматически.
 - **WebSocket-события через `tokio::sync::broadcast`.** `Kernel` (или хендлеры
-  `server`) отправляет `Locked`, `Unlocked`, `Saved` в канал; каждый
+  `server`) отправляет `Locked`, `Unlocked`, `Saved`, `ElementLocked/ElementUnlocked` в канал; каждый
   WebSocket-клиент получает свою копию. Это multi-producer/multi-consumer,
   без ручного опроса и без привязки к акторной модели.
 - **Экспорт канонического JSON.** `GET /api/documents/{id}/export` возвращает
@@ -206,7 +206,7 @@ pub trait CadFormat: Send + Sync {
 FormatRegistry (в aicad-kernel::format) хранит зарегистрированные форматы и
 умеет определять формат по данным:
 ```
-let registry = FormatRegistry::with_defaults(); // AicadJsonFormat (+ DxfFormat в будущем)
+let registry = FormatRegistry::with_defaults(); // AicadJsonFormat + DxfFormat + DwgFormat)
 let (doc, format_id) = registry.detect_and_parse(&bytes)?;
 ```
 ## Текущие и планируемые форматы
@@ -305,7 +305,8 @@ cargo fmt --check
 - сохранение и чтение ревизий;
 - блокировки (захват, продление, снятие, TTL, конфликт → 409);
 - экспорт JSON с X-Revision;
-- сквозной E2E: POST → GET → lock → 409 для чужого → save → export → unlock.
+- сквозной E2E: POST → GET → lock → 409 для чужого → save → export → unlock;
+- JWT (логин, 401) и element-lock (параллельное редактирование).
 
 ## Вариант использования
 1. Запустить сервер: cargo run -p aicad-server.
@@ -329,6 +330,9 @@ http://localhost:5173 в двух окнах.
 ```text
 .
 ├── Cargo.toml                # workspace
+├── Dockerfile                # сборка через Docker
+├── docker-compose.yml        # для сборки через Docker
+├── .dockerignore             # для сборки через Docker
 ├── crates/
 │   ├── aicad-protocol/       # модели данных
 │   ├── aicad-graph/          # проверка графа
@@ -357,13 +361,8 @@ http://localhost:5173 в двух окнах.
 
 - **Визуализация графа в UI.** Сейчас UI редактирует узлы/соединения
   (таблица/форма); в планах — графическое представление (Canvas/SVG).
-- **UI для блокировок элементов.** API и WebSocket-события
-  (`ElementLocked`/`ElementUnlocked`) готовы; в планах — кнопки
-  «Заблокировать элемент» в UI.
 - **Дельта-синхронизация.** Сейчас при `Saved` клиент делает `GET` полного
   документа; в планах — `Event::Delta` (только изменённые элементы).
-- **Деплой.** Dockerfile + docker-compose (PostgreSQL + server), инструкция
-  в README.
 - **DWG/DXF: расширение маппинга.** Сейчас `Insert` → `Node`, `Line` →
   `Connection`; в планах — больше сущностей (`LwPolyline`, `Text`, `Circle`).
 
