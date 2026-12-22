@@ -3,6 +3,7 @@
 <head>
     <meta charset="UTF-8" />
     <title>AICAD</title>
+    <link rel="icon" href="data:," />
     <script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
     <style>
         body { font-family: system-ui, sans-serif; margin: 0; padding: 20px; background: #f5f5f5; }
@@ -61,9 +62,9 @@
             <option value="dwg">DWG</option>
         </select>
         <span class="status" v-if="doc">
-                Ревизия {{ revision }} · Блокировка:
-                <span :class="{ 'locked-by': lockOwner }">{{ lockOwner || 'нет' }}</span>
-            </span>
+            Ревизия {{ revision }} · Блокировка:
+            <span :class="{ 'locked-by': lockOwner }">{{ lockOwner || 'нет' }}</span>
+        </span>
     </div>
 
     <!-- Ошибка -->
@@ -72,7 +73,7 @@
     <!-- Документ -->
     <div v-if="doc" class="card">
         <h2>
-            <input v-model="doc.title" :disabled="!canEdit" placeholder="Название схемы" style="font-size:18px; padding:4px 8px; width: 400px;" />
+            <input v-model="doc.title" :disabled="!canSave" placeholder="Название схемы" style="font-size:18px; padding:4px 8px; width: 400px;" />
         </h2>
         <p style="margin:0 0 12px 0; color:#666; font-size:13px">
             ID: {{ doc.document_id }} · Узлов: {{ doc.nodes.length }} · Соединений: {{ doc.connections.length }}
@@ -81,32 +82,46 @@
         <!-- Узлы -->
         <div class="section-title">Узлы</div>
         <div v-for="(node, idx) in doc.nodes" :key="idx" class="node">
-            <input type="text" v-model="node.id" placeholder="id" :disabled="!canEdit" />
-            <input type="text" v-model="node.kind" placeholder="kind" :disabled="!canEdit" />
-            <input type="number" v-model.number="node.x" placeholder="x" :disabled="!canEdit" />
-            <input type="number" v-model.number="node.y" placeholder="y" :disabled="!canEdit" />
-            <button class="danger" @click="removeNode(idx)" :disabled="!canEdit">×</button>
+            <input type="text" v-model="node.id" placeholder="id" :disabled="!canEditElement(node)" />
+            <input type="text" v-model="node.kind" placeholder="kind" :disabled="!canEditElement(node)" />
+            <input type="number" v-model.number="node.x" placeholder="x" :disabled="!canEditElement(node)" />
+            <input type="number" v-model.number="node.y" placeholder="y" :disabled="!canEditElement(node)" />
+            <button class="danger" @click="removeNode(idx)" :disabled="!canEditElement(node)">×</button>
+
+            <span class="element-lock">
+                <template v-if="elementLocks[node.id]">
+                    <span class="locked-by">{{ elementLocks[node.id] }}</span>
+                    <button v-if="elementLocks[node.id] === user" class="danger"
+                            @click="releaseElementLock(node.id)">
+                        Разблокировать
+                    </button>
+                </template>
+                <button v-else @click="acquireElementLock(node.id)"
+                        :disabled="lockOwner && lockOwner !== user">
+                    Заблокировать
+                </button>
+            </span>
         </div>
-        <button @click="addNode" :disabled="!canEdit">Добавить узел</button>
+        <button @click="addNode" :disabled="!canSave">Добавить узел</button>
 
         <!-- Соединения -->
         <div class="section-title" style="margin-top:16px;">Соединения</div>
         <div v-for="(conn, idx) in doc.connections" :key="idx" class="connection">
-            <input type="text" v-model="conn.id" placeholder="id" :disabled="!canEdit" />
-            <select v-model="conn.from" :disabled="!canEdit">
+            <input type="text" v-model="conn.id" placeholder="id" :disabled="!canSave" />
+            <select v-model="conn.from" :disabled="!canSave">
                 <option v-for="n in doc.nodes" :key="n.id" :value="n.id">{{ n.id || '—' }}</option>
             </select>
             <span>→</span>
-            <select v-model="conn.to" :disabled="!canEdit">
+            <select v-model="conn.to" :disabled="!canSave">
                 <option v-for="n in doc.nodes" :key="n.id" :value="n.id">{{ n.id || '—' }}</option>
             </select>
-            <button class="danger" @click="removeConnection(idx)" :disabled="!canEdit">×</button>
+            <button class="danger" @click="removeConnection(idx)" :disabled="!canSave">×</button>
         </div>
-        <button @click="addConnection" :disabled="!canEdit">Добавить соединение</button>
+        <button @click="addConnection" :disabled="!canSave">Добавить соединение</button>
 
         <div style="margin-top:16px;">
-            <button class="primary" @click="saveDocument" :disabled="!canEdit">Сохранить</button>
-            <span class="readonly" v-if="!canEdit"> (редактирование доступно только владельцу блокировки)</span>
+            <button class="primary" @click="saveDocument" :disabled="!canSave">Сохранить</button>
+            <span class="readonly" v-if="!canSave"> (редактирование доступно владельцу блокировки документа или элемента)</span>
         </div>
     </div>
 
@@ -123,7 +138,7 @@
     const WS_URL = 'ws://127.0.0.1:8080/ws/events';
     const DOC_ID = 'pump-station-01';
 
-    const { createApp, ref, computed, onMounted } = Vue;
+    const { createApp, ref, computed, onMounted, watch } = Vue;
 
     createApp({
         setup() {
@@ -135,12 +150,23 @@
             const error = ref('');
             const toast = ref(null);
             const exportFormat = ref('aicad-json');
+            const elementLocks = ref({});
+            const token = ref(null);
 
             let ws = null;
             let toastTimer = null;
 
             const canEdit = computed(() => lockOwner.value === user.value);
-            const token = ref(null);
+            const canSave = computed(() =>
+                lockOwner.value === user.value ||
+                Object.values(elementLocks.value).includes(user.value)
+            );
+
+            function canEditElement(node) {
+                if (lockOwner.value === user.value) return true;
+                if (elementLocks.value[node.id] === user.value) return true;
+                return false;
+            }
 
             async function login() {
                 const res = await fetch(`${API}/api/auth/login`, {
@@ -160,15 +186,18 @@
             }
 
             function headers() {
-                const h = { 'content-type': 'application/json' };
+                const h = {};
                 if (token.value) h['authorization'] = `Bearer ${token.value}`;
                 return h;
             }
-            
+
             async function loadDocument() {
                 loading.value = true;
                 error.value = '';
                 try {
+                    if (!token.value) {
+                        await login();
+                    }
                     const res = await fetch(`${API}/api/documents/${DOC_ID}`, { headers: headers() });
                     if (res.status === 404) {
                         await createDocument();
@@ -245,12 +274,7 @@
             }
 
             function addNode() {
-                doc.value.nodes.push({
-                    id: `node-${Date.now()}`,
-                    kind: 'pump',
-                    x: 0,
-                    y: 0,
-                });
+                doc.value.nodes.push({ id: `node-${Date.now()}`, kind: 'pump', x: 0, y: 0 });
             }
 
             function removeNode(idx) {
@@ -325,6 +349,47 @@
                 }
             }
 
+            async function acquireElementLock(elementId) {
+                error.value = '';
+                try {
+                    const res = await fetch(
+                        `${API}/api/documents/${DOC_ID}/elements/${elementId}/lock`,
+                        { method: 'POST', headers: headers() }
+                    );
+                    if (res.status === 409) {
+                        const body = await res.json();
+                        showToast(`Элемент заблокирован: ${body.detail}`, 'error');
+                        return;
+                    }
+                    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                    elementLocks.value[elementId] = user.value;
+                    showToast(`Блокировка элемента взята: ${elementId}`, 'success');
+                } catch (e) {
+                    error.value = `Ошибка блокировки элемента: ${e.message}`;
+                }
+            }
+
+            async function releaseElementLock(elementId) {
+                error.value = '';
+                try {
+                    const res = await fetch(
+                        `${API}/api/documents/${DOC_ID}/elements/${elementId}/lock`,
+                        { method: 'DELETE', headers: headers() }
+                    );
+                    if (res.status === 409) {
+                        const body = await res.json();
+                        showToast(`Не удалось снять: ${body.detail}`, 'error');
+                        delete elementLocks.value[elementId];
+                        return;
+                    }
+                    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                    delete elementLocks.value[elementId];
+                    showToast(`Блокировка элемента снята: ${elementId}`, 'success');
+                } catch (e) {
+                    error.value = `Ошибка снятия блокировки элемента: ${e.message}`;
+                }
+            }
+
             function connectWs() {
                 ws = new WebSocket(WS_URL);
                 ws.onopen = () => console.log('WS connected');
@@ -340,10 +405,15 @@
                         } else if (data.type === 'saved') {
                             revision.value = data.revision;
                             showToast(`Сохранено (ревизия ${data.revision}) — ${data.owner}`, 'success');
-                            // Подтягиваем актуальную версию документа (для других клиентов).
                             if (data.owner !== user.value) {
                                 loadDocument().catch(() => {});
                             }
+                        } else if (data.type === 'element_locked') {
+                            elementLocks.value[data.element_id] = data.owner;
+                            showToast(`Элемент ${data.element_id} заблокирован: ${data.owner}`, 'info');
+                        } else if (data.type === 'element_unlocked') {
+                            delete elementLocks.value[data.element_id];
+                            showToast(`Элемент ${data.element_id} разблокирован: ${data.owner}`, 'info');
                         }
                     } catch (e) {
                         console.warn('WS parse error', e);
@@ -355,16 +425,26 @@
                 };
             }
 
-            onMounted(() => {
+            watch(user, async () => {
+                token.value = null;
+                doc.value = null;
+                elementLocks.value = {};
+                await login();
+                await loadDocument();
+            });
+
+            onMounted(async () => {
                 connectWs();
+                await login();
             });
 
             return {
-                user, doc, revision, lockOwner, loading, error, toast, canEdit,
+                user, doc, revision, lockOwner, loading, error, toast,
+                canEdit, canSave, canEditElement,
                 loadDocument, acquireLock, releaseLock,
                 addNode, removeNode, addConnection, removeConnection,
                 saveDocument, exportDocument,
-                exportFormat,
+                exportFormat, elementLocks, acquireElementLock, releaseElementLock,
             };
         },
     }).mount('#app');
