@@ -320,7 +320,8 @@ cargo fmt --check
 - блокировки (захват, продление, снятие, TTL, конфликт → 409);
 - экспорт JSON с X-Revision;
 - сквозной E2E: POST → GET → lock → 409 для чужого → save → export → unlock;
-- JWT (логин, 401) и element-lock (параллельное редактирование).
+- JWT (логин, 401) и element-lock (параллельное редактирование);
+- delta (StoreResult.changed, DocumentEvent::Delta).
 
 ## Вариант использования
 1. Запустить сервер: cargo run -p aicad-server.
