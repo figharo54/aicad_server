@@ -38,9 +38,10 @@ Vue (Tauri или браузер) ──►WebSocket──HTTP──► Actix (a
   узлы одной схемы. TTL защищает от «вечных» блокировок: если клиент закрыл
   вкладку или упала сеть, блокировка истекает автоматически.
 - **WebSocket-события через `tokio::sync::broadcast`.** `Kernel` (или хендлеры
-  `server`) отправляет `Locked`, `Unlocked`, `Saved`, `ElementLocked/ElementUnlocked` в канал; каждый
-  WebSocket-клиент получает свою копию. Это multi-producer/multi-consumer,
-  без ручного опроса и без привязки к акторной модели.
+  `server`) отправляет `Locked`, `Unlocked`, `Saved`, `ElementLocked`,
+  `ElementUnlocked` и `Delta` в канал; каждый WebSocket-клиент получает свою
+  копию. Это multi-producer/multi-consumer, без ручного опроса и без привязки
+  к акторной модели.
 - **Экспорт канонического JSON.** `GET /api/documents/{id}/export` возвращает
   последнюю ревизию в исходном формате (без обёртки `revision`), чтобы файл
   можно было открыть в другой CAD-системе. Версия ревизии передаётся в
@@ -58,6 +59,11 @@ Vue (Tauri или браузер) ──►WebSocket──HTTP──► Actix (a
     ревизии версионируются, WebSocket через `broadcast` масштабируется линейно
     (один `Sender`, много `Receiver`). Для продакшена — PostgreSQL с
     `pg_advisory_xact_lock` и пулом соединений.
+- **Дельта-синхронизация.** `Kernel::store_document` возвращает
+  `StoreResult { revision, changed }` (`changed` — id изменённых элементов,
+  сравнение с предыдущей ревизией). `post_document` отправляет
+  `DocumentEvent::Delta` с `changed`. UI обрабатывает `delta` (обновляет
+  `revision`, тост, подтягивает актуальную версию).
 
 ## Быстрый старт (in-memory)
 
@@ -291,6 +297,14 @@ Node.id / Connection.id — из handle сущности (стабильные).
 - {"type": "locked", "document_id": "...", "owner": "alice"}
 - {"type": "unlocked", "document_id": "...", "owner": "alice"}
 - {"type": "saved", "document_id": "...", "revision": 2, "owner": "alice"}
+- `{"type": "element_locked", "document_id": "...", "element_id": "pump-1", "owner": "alice"}`
+- `{"type": "element_unlocked", "document_id": "...", "element_id": "pump-1", "owner": "alice"}`
+- `{"type": "delta", "document_id": "...", "revision": 2, "owner": "alice", "changed": ["pump-1"]}`
+
+`delta` — минимальная дельта: `changed` содержит id изменённых узлов/соединений
+(сравнение с предыдущей ревизией через `changed_elements`). Клиент может
+обновить свою копию, не запрашивая весь документ (или, как в текущем UI,
+подтянуть актуальную версию через `GET`).
 
 ## Тестирование
 
@@ -361,8 +375,9 @@ http://localhost:5173 в двух окнах.
 
 - **Визуализация графа в UI.** Сейчас UI редактирует узлы/соединения
   (таблица/форма); в планах — графическое представление (Canvas/SVG).
-- **Дельта-синхронизация.** Сейчас при `Saved` клиент делает `GET` полного
-  документа; в планах — `Event::Delta` (только изменённые элементы).
+- **Полный патч (JSON Patch).** Сейчас `Delta` содержит список id изменённых
+  элементов (`changed`); в планах — JSON Patch (RFC 6902) для применения
+  изменений на клиенте без `GET`.
 - **DWG/DXF: расширение маппинга.** Сейчас `Insert` → `Node`, `Line` →
   `Connection`; в планах — больше сущностей (`LwPolyline`, `Text`, `Circle`).
 

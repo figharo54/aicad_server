@@ -2,6 +2,7 @@ use actix_web::{App, test, web};
 use aicad_kernel::Kernel;
 use aicad_kernel::in_memory::InMemoryStore;
 use aicad_kernel::in_memory_lock::InMemoryLockManager;
+use aicad_protocol::DocumentEvent;
 use aicad_server::{AppState, configure};
 use std::sync::Arc;
 use std::time::Duration;
@@ -433,4 +434,43 @@ async fn e2e_jwt_auth() {
     let req = authed_post("/api/documents", &token, DOC);
     let resp = test::call_service(&app, req).await;
     assert_eq!(resp.status(), 201);
+}
+
+#[actix_web::test]
+async fn e2e_delta_event_sent_on_save() {
+    let store = Arc::new(InMemoryStore::default());
+    let locks = Arc::new(InMemoryLockManager::new());
+    let kernel = Kernel::new(store, locks, Duration::from_secs(300));
+    let (events_tx, mut events_rx) = broadcast::channel(64);
+    let formats = Arc::new(FormatRegistry::with_defaults());
+
+    let state = web::Data::new(AppState {
+        kernel,
+        events: events_tx,
+        formats,
+    });
+    let app = test::init_service(App::new().app_data(state).configure(configure)).await;
+
+    let alice = login_token(&app, "alice").await;
+
+    // POST — сохраняем документ
+    let req = authed_post("/api/documents", &alice, DOC);
+    let resp = test::call_service(&app, req).await;
+    assert_eq!(resp.status(), 201);
+
+    // Проверяем, что в broadcast пришёл Delta с changed
+    let event = events_rx.recv().await.unwrap();
+    match event {
+        DocumentEvent::Delta {
+            document_id,
+            revision,
+            changed,
+            ..
+        } => {
+            assert_eq!(document_id, "pump-station-01");
+            assert_eq!(revision, 1);
+            assert!(changed.contains(&"pump-1".to_string()));
+        }
+        other => panic!("unexpected event: {other:?}"),
+    }
 }
