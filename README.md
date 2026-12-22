@@ -91,6 +91,24 @@ DATABASE_URL=postgres://aicad:aicad@localhost:5432/aicad \
 - блокировки с TTL через колонки locked_by / lock_expires_at;
 - индекс для быстрого чтения последней ревизии.
 
+## Запуск через Docker
+
+```bash
+docker compose up --build
+```
+- postgres — PostgreSQL 16 (порт 5432).
+- aicad-server — Actix Web (порт 8080), собран с --features postgres.
+- Переменные окружения:
+    - DATABASE_URL — postgres://aicad:aicad@postgres:5432/aicad.
+    - JWT_SECRET — секрет для подписи JWT (по умолчанию dev-значение).
+    - BIND — 0.0.0.0:8080.
+
+Проверка:
+```bash
+curl -X POST http://localhost:8080/api/auth/login \
+-H "content-type: application/json" \
+-d '{"user":"alice"}'
+```
 ## REST API
 
 | Метод  | Путь                                           | Описание                                 |

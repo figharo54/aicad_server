@@ -1,0 +1,43 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: aicad-postgres
+    environment:
+      POSTGRES_USER: aicad
+      POSTGRES_PASSWORD: aicad
+      POSTGRES_DB: aicad
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: [ "CMD-SHELL", "pg_isready -U aicad -d aicad" ]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  aicad-server:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: aicad-server
+    environment:
+      DATABASE_URL: postgres://aicad:aicad@postgres:5432/aicad
+      JWT_SECRET: ${JWT_SECRET:-dev-secret-change-me}
+      BIND: 0.0.0.0:8080
+      RUST_LOG: info
+    ports:
+      - "8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: [ "CMD", "curl", "-f", "http://localhost:8080/health" ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+volumes:
+  pgdata:
