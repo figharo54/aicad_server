@@ -164,6 +164,15 @@ impl Kernel {
             }
         }
 
+        // 3.5. JSON Patch (diff предыдущей ревизии и новой) — вставить здесь.
+        let patch: json_patch::Patch = if let Some((_, prev_doc)) = &previous {
+            let prev = serde_json::to_value(prev_doc).unwrap_or_default();
+            let next = serde_json::to_value(doc).unwrap_or_default();
+            json_patch::diff(&prev, &next)
+        } else {
+            json_patch::Patch(Vec::new())
+        };
+
         // 4. Сохранение
         let rev = self.store.store(doc).await?;
         if current.is_some() {
@@ -174,6 +183,7 @@ impl Kernel {
         Ok(StoreResult {
             revision: rev,
             changed: changed.into_iter().collect(),
+            patch: serde_json::to_value(&patch).unwrap_or_default(),
         })
     }
 
@@ -206,6 +216,7 @@ impl Kernel {
 pub struct StoreResult {
     pub revision: i64,
     pub changed: Vec<String>,
+    pub patch: serde_json::Value,
 }
 fn changed_elements(prev: Option<&Document>, next: &Document) -> HashSet<String> {
     let prev_nodes: HashSet<&str> = prev

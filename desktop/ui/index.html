@@ -491,6 +491,19 @@
                             delete elementLocks.value[data.element_id];
                             showToast(`Элемент ${data.element_id} разблокирован: ${data.owner}`, 'info');
                         }
+                        else if (data.type === 'delta') {
+                            revision.value = data.revision;
+                            showToast(`Изменения (ревизия ${data.revision}) — ${data.owner}`, 'success');
+                            if (doc.value && Array.isArray(data.patch) && data.patch.length > 0) {
+                                try {
+                                    applyJsonPatch(doc.value, data.patch);
+                                } catch (e) {
+                                    loadDocument().catch(() => {});
+                                }
+                            } else if (data.owner !== user.value) {
+                                loadDocument().catch(() => {});
+                            }
+                        }
                     } catch (e) {
                         console.warn('WS parse error', e);
                     }

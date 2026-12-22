@@ -85,5 +85,7 @@ pub enum DocumentEvent {
         owner: String,
         /// Изменённые элементы (id узлов/соединений) — минимальная дельта.
         changed: Vec<String>,
+        /// JSON Patch (RFC 6902): операции для применения к клиентской копии.
+        patch: serde_json::Value,
     },
 }

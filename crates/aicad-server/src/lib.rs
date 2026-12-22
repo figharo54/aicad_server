@@ -82,6 +82,7 @@ async fn post_document(
                 revision: result.revision,
                 owner: owner.0.clone(),
                 changed: result.changed.clone(),
+                patch: result.patch.clone(),
             });
             Ok(HttpResponse::Created().json(StoreResponse {
                 document_id: doc.document_id.clone(),
