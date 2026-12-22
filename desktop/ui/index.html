@@ -31,6 +31,9 @@
         .readonly { color: #999; font-size: 12px; }
         h2 { margin: 0 0 12px 0; font-size: 18px; }
         .section-title { font-weight: 600; margin: 12px 0 4px 0; color: #444; }
+        .schema { width: 100%; height: 300px; background: #fafafa; border: 1px solid #ddd; border-radius: 6px; margin-bottom: 16px; cursor: default; user-select: none; }
+        .schema .node-locked { opacity: .6; cursor: not-allowed; }
+        .schema .node-dragging { cursor: grabbing; }
     </style>
 </head>
 <body>
@@ -78,6 +81,26 @@
         <p style="margin:0 0 12px 0; color:#666; font-size:13px">
             ID: {{ doc.document_id }} · Узлов: {{ doc.nodes.length }} · Соединений: {{ doc.connections.length }}
         </p>
+        <!-- Визуализация графа -->
+        <div class="section-title">Схема</div>
+        <svg class="schema" :viewBox="schemaViewBox" @mousemove="onSvgMouseMove" @mouseup="onSvgMouseUp" @mouseleave="onSvgMouseUp">
+            <!-- Соединения -->
+            <line v-for="conn in doc.connections" :key="'c-' + conn.id"
+                  :x1="nodeX(conn.from)" :y1="nodeY(conn.from)"
+                  :x2="nodeX(conn.to)" :y2="nodeY(conn.to)"
+                  stroke="#999" stroke-width="2" />
+            <!-- Узлы -->
+            <g v-for="node in doc.nodes" :key="'n-' + node.id"
+               :transform="`translate(${node.x}, ${node.y})`"
+               @mousedown.stop="onNodeMouseDown($event, node)"
+               :class="{ 'node-dragging': dragNode === node, 'node-locked': !canEditElement(node) }">
+                <rect x="-40" y="-20" width="80" height="40" rx="6"
+                      :fill="node.kind === 'pump' ? '#dbeafe' : '#fef3c7'"
+                      stroke="#555" stroke-width="1" />
+                <text text-anchor="middle" y="-4" font-size="11" fill="#111">{{ node.id }}</text>
+                <text text-anchor="middle" y="10" font-size="10" fill="#666">{{ node.kind }}</text>
+            </g>
+        </svg>
 
         <!-- Узлы -->
         <div class="section-title">Узлы</div>
@@ -389,6 +412,60 @@
                     error.value = `Ошибка снятия блокировки элемента: ${e.message}`;
                 }
             }
+            const dragNode = ref(null);
+            const dragOffset = ref({ x: 0, y: 0 });
+
+// viewBox: автоматически по координатам узлов (с запасом).
+            const schemaViewBox = computed(() => {
+                if (!doc.value || doc.value.nodes.length === 0) return "0 0 500 300";
+                const xs = doc.value.nodes.map(n => n.x);
+                const ys = doc.value.nodes.map(n => n.y);
+                const minX = Math.min(...xs) - 60;
+                const maxX = Math.max(...xs) + 60;
+                const minY = Math.min(...ys) - 40;
+                const maxY = Math.max(...ys) + 40;
+                return `${minX} ${minY} ${maxX - minX} ${maxY - minY}`;
+            });
+
+// Координаты узла по id (для линий).
+            function findNode(id) {
+                return doc.value?.nodes.find(n => n.id === id);
+            }
+            function nodeX(id) { return findNode(id)?.x ?? 0; }
+            function nodeY(id) { return findNode(id)?.y ?? 0; }
+
+// Drag-and-drop.
+            function onNodeMouseDown(ev, node) {
+                if (!canEditElement(node)) return;
+                dragNode.value = node;
+                // offset между курсором (в координатах SVG) и узлом.
+                const pt = svgPoint(ev);
+                dragOffset.value = { x: pt.x - node.x, y: pt.y - node.y };
+            }
+
+            function onSvgMouseMove(ev) {
+                if (!dragNode.value) return;
+                if (!canEditElement(dragNode.value)) return;
+                const pt = svgPoint(ev);
+                dragNode.value.x = Math.round(pt.x - dragOffset.value.x);
+                dragNode.value.y = Math.round(pt.y - dragOffset.value.y);
+            }
+
+            function onSvgMouseUp() {
+                dragNode.value = null;
+            }
+
+// Преобразование координат мыши в координаты SVG (viewBox).
+            function svgPoint(ev) {
+                const svg = ev.currentTarget.closest('svg') || ev.currentTarget;
+                const pt = svg.createSVGPoint();
+                pt.x = ev.clientX;
+                pt.y = ev.clientY;
+                const ctm = svg.getScreenCTM();
+                if (!ctm) return { x: ev.clientX, y: ev.clientY };
+                const p = pt.matrixTransform(ctm.inverse());
+                return { x: p.x, y: p.y };
+            }
 
             function connectWs() {
                 ws = new WebSocket(WS_URL);
@@ -442,6 +519,8 @@
                 user, doc, revision, lockOwner, loading, error, toast,
                 canEdit, canSave, canEditElement,
                 loadDocument, acquireLock, releaseLock,
+                dragNode, schemaViewBox,
+                nodeX, nodeY, onNodeMouseDown, onSvgMouseMove, onSvgMouseUp,
                 addNode, removeNode, addConnection, removeConnection,
                 saveDocument, exportDocument,
                 exportFormat, elementLocks, acquireElementLock, releaseElementLock,
