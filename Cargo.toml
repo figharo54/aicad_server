@@ -22,6 +22,7 @@ aicad-protocol = { path = "crates/aicad-protocol" }
 aicad-graph = { path = "crates/aicad-graph" }
 aicad-kernel = { path = "crates/aicad-kernel" }
 aicad-server = { path = "crates/aicad-server" }
+futures-util = "0.3"
 
 # Асинхронность
 tokio = { version = "1", features = ["full"] }
