@@ -79,11 +79,12 @@ graph TD
   сравнение с предыдущей ревизией). `post_document` отправляет
   `DocumentEvent::Delta` с `changed`. UI обрабатывает `delta` (обновляет
   `revision`, тост, подтягивает актуальную версию).
-- **Визуализация графа в UI (SVG + drag-and-drop).** UI (Vue) рисует схему
+- **Визуализация графа в UI (SVG + pan/zoom/выделение).** UI (Vue) рисует схему
   в `<svg>`: узлы — прямоугольники с `id`/`kind`, соединения — линии
-  `from` → `to`. Узлы можно перетаскивать мышью (обновляется `x`/`y`), с
+  `from` → `to`. Поддерживается: перетаскивание узлов (одиночное и групповое,
+  `Ctrl+Click` — выделение), панорамирование (drag по пустому месту),
+  масштабирование (колесо), «сбросить вид» (`fitView`). Редактирование — с
   учётом `canEditElement` (только владелец блокировки документа/элемента).
-  `viewBox` подстраивается под координаты узлов.
 
 ## Быстрый старт (in-memory)
 
@@ -329,9 +330,9 @@ Node.id / Connection.id — из handle сущности (стабильные).
 ## WebSocket-события
 Формат: {"type": "\<kind>", ...}.
 
-- {"type": "locked", "document_id": "...", "owner": "alice"}
-- {"type": "unlocked", "document_id": "...", "owner": "alice"}
-- {"type": "saved", "document_id": "...", "revision": 2, "owner": "alice"}
+- `{"type": "locked", "document_id": "...", "owner": "alice"}`
+- `{"type": "unlocked", "document_id": "...", "owner": "alice"}`
+- `{"type": "saved", "document_id": "...", "revision": 2, "owner": "alice"}`
 - `{"type": "element_locked", "document_id": "...", "element_id": "pump-1", "owner": "alice"}`
 - `{"type": "element_unlocked", "document_id": "...", "element_id": "pump-1", "owner": "alice"}`
 - `{"type": "delta", "document_id": "...", "revision": 2, "owner": "alice", "changed": ["pump-1"]}`
@@ -357,6 +358,18 @@ cargo fmt --check
 - сквозной E2E: POST → GET → lock → 409 для чужого → save → export → unlock;
 - JWT (логин, 401) и element-lock (параллельное редактирование);
 - delta (StoreResult.changed, DocumentEvent::Delta).
+
+### Нагрузочные тесты
+
+- **10+ пользователей** (`examples/load_test.rs`, `tokio` + `reqwest` +
+  `tokio-tungstenite`): 10 клиентов логинятся (JWT), подключаются к
+  `/ws/events`, конкурируют за блокировки (документ/элемент), сохраняют
+  ревизии, получают `delta`/`saved`. Проверяется: 409 при конфликте
+  блокировок, доставка событий всем 10 (WebSocket), отсутствие потерь
+  ревизий.
+- **Большая схема** (проприетарный JSON / DXF): загрузка, валидация графа,
+  сохранение, отображение SVG (pan/zoom/drag), `delta`/`changed_elements`
+  на большом объёме узлов/соединений.
 
 ## Вариант использования
 1. Запустить сервер: cargo run -p aicad-server.
@@ -389,6 +402,8 @@ http://localhost:5173 в двух окнах.
 │   ├── aicad-graph/          # проверка графа
 │   ├── aicad-kernel/         # валидация, ревизии, блокировки
 │   └── aicad-server/         # Actix Web + WebSocket + Tauri
+│       ├── examples 
+│       │    └──load_test.rs  # нагрузочный тест (10+ пользователей)
 │       ├── src/lib.rs        # configure, AppState, handlers
 │       ├── src/auth.rs       # JWT: login, verify, extract_owner
 │       ├── src/main.rs       # запуск (in-memory / PostgreSQL)
@@ -410,9 +425,6 @@ http://localhost:5173 в двух окнах.
 
 ## Направления развития
 
-- **Визуализация графа: расширение.** Сейчас — SVG (узлы/соединения,
-  drag-and-drop); в планах — масштабирование/панорамирование, выделение
-  нескольких узлов, групповое перемещение.
 - **DWG/DXF: расширение маппинга.** Сейчас `Insert` → `Node`, `Line` →
   `Connection`; в планах — больше сущностей (`LwPolyline`, `Text`, `Circle`).
 
