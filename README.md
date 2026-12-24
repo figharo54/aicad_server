@@ -104,6 +104,37 @@ cargo run -p aicad-server
 ничего устанавливать не нужно.
 ```
 
+## Демонстрация
+
+### UI (Vue/Tauri + браузер)
+
+![UI: SVG-схема, блокировки, WebSocket](docs/screenshots/ui.png)
+
+- SVG-схема с узлами/соединениями, pan/zoom, drag-and-drop, multi-select (Ctrl+Click), групповой drag.
+- Блокировки документа/элемента (кнопки «Заблокировать»/«Разблокировать»).
+- WebSocket-тосты (`Locked`, `Saved`, `Delta`, `ElementLocked`).
+- Экспорт JSON/DXF/DWG.
+
+### Два клиента: Tauri + браузер
+
+![Tauri + браузер: синхронизация](docs/screenshots/two-clients.png)
+
+Алиса (Tauri) и Боб (браузер) работают с одним документом: блокировки, `delta`/`saved`, обновление координат.
+
+### Нагрузочный тест (10 пользователей)
+
+![load_test](docs/screenshots/load-test.png)
+
+- 10 логинов (JWT), 9/9 конфликтов блокировки (409), 5/5 параллельных element-lock (200),
+  100 WS-событий (`locked: 10`, `unlocked: 10`, `element_locked: 50`, `delta: 30`),
+  финальная ревизия 3.
+
+### Docker
+
+![docker compose](docs/screenshots/docker.png)
+
+`docker compose up --build` — PostgreSQL 16 + Actix Web (порт 8080), healthcheck `/health`.
+
 ## Запуск с PostgreSQL
 1. Запустите PostgreSQL (например, через Docker):
 ```text
@@ -410,24 +441,28 @@ http://localhost:5173 в двух окнах.
 ## Структура репозитория
 ```text
 .
-├── Cargo.toml                # workspace
-├── Dockerfile                # сборка через Docker
-├── docker-compose.yml        # для сборки через Docker
-├── .dockerignore             # для сборки через Docker
+├── Cargo.toml                  # workspace
+├── Dockerfile                  # сборка через Docker
+├── docker-compose.yml          # для сборки через Docker
+├── .dockerignore               # для сборки через Docker
 ├── crates/
-│   ├── aicad-protocol/       # модели данных
-│   ├── aicad-graph/          # проверка графа
-│   ├── aicad-kernel/         # валидация, ревизии, блокировки
-│   └── aicad-server/         # Actix Web + WebSocket + Tauri
+│   ├── aicad-protocol/         # модели данных
+│   ├── aicad-graph/            # проверка графа
+│   ├── aicad-kernel/           # валидация, ревизии, блокировки
+│   └── aicad-server/           # Actix Web + WebSocket + Tauri
 │       ├── examples 
-│       │    └──load_test.rs  # нагрузочный тест (10+ пользователей)
-│       ├── src/lib.rs        # configure, AppState, handlers
-│       ├── src/auth.rs       # JWT: login, verify, extract_owner
-│       ├── src/main.rs       # запуск (in-memory / PostgreSQL)
-│       └── tests/e2e.rs      # сквозные тесты
-└── desktop/
-    ├── ui/                   # Vue (index.html: таблица + SVG-схема, drag-and-drop)
-    └── src-tauri/            # Tauri 2 обёртка
+│       │    ├─ large_schema.rs # нагрузочный тест на большой схеме
+│       │    └─ load_test.rs    # нагрузочный тест (10+ пользователей)
+│       ├── src/lib.rs          # configure, AppState, handlers
+│       ├── src/auth.rs         # JWT: login, verify, extract_owner
+│       ├── src/main.rs         # запуск (in-memory / PostgreSQL)
+│       └── tests/e2e.rs        # сквозные тесты
+├── desktop/
+│   ├── ui/                     # Vue (index.html: таблица + SVG-схема, drag-and-drop)
+│   └── src-tauri/              # Tauri 2 обёртка
+└── docs/
+    ├── screenshots/            # скриншоты UI, двух клиентов, load_test, Docker
+    └── video/                  # демо-видео
 ```
 
 ## Ограничения
